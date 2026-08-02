@@ -1,0 +1,18 @@
+services:
+  web:
+    build: ./frontend
+    env_file: .env
+    ports: ["3000:3000"]
+    depends_on: [api]
+  api:
+    build: ./backend
+    env_file: .env
+    command: sh -c "python manage.py migrate && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3"
+  worker:
+    build: ./backend
+    env_file: .env
+    command: celery -A config worker --loglevel=INFO
+  redis:
+    image: registry.cn-hangzhou.aliyuncs.com/econage-tool/redis:6.2.16
+    restart: unless-stopped
+
