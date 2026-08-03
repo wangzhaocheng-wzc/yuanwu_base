@@ -1,7 +1,7 @@
 {
   "name": "yuanwu-course-web",
   "private": true,
-  "scripts": {"dev": "next dev", "build": "next build", "start": "next start", "lint": "next lint"},
+  "type": "module",
+  "scripts": {"dev": "next dev", "build": "next build", "start": "next start", "lint": "next lint", "test": "node --test tests/*.test.js"},
   "dependencies": {"next": "^15.2.0", "react": "^19.0.0", "react-dom": "^19.0.0"}
 }
-

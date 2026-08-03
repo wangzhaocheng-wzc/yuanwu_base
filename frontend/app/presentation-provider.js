@@ -2,23 +2,9 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { getDictionary } from "./lib/i18n";
+import { DEFAULT_PREFERENCES, loadPreferences, savePreferences } from "./lib/preferences";
 
-const PREFERENCE_KEY = "yuanwu.presentation:v1";
 const PresentationContext = createContext(null);
-const DEFAULT_PREFERENCES = { theme: "dark", locale: "zh" };
-
-function loadPreferences() {
-  if (typeof window === "undefined") return DEFAULT_PREFERENCES;
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(PREFERENCE_KEY) || "{}");
-    return {
-      theme: saved.theme === "light" ? "light" : "dark",
-      locale: saved.locale === "en" ? "en" : "zh",
-    };
-  } catch {
-    return DEFAULT_PREFERENCES;
-  }
-}
 
 export function PresentationProvider({ children }) {
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
@@ -33,11 +19,7 @@ export function PresentationProvider({ children }) {
     if (!preferencesReady) return;
     document.documentElement.dataset.theme = preferences.theme;
     document.documentElement.lang = preferences.locale === "en" ? "en" : "zh-CN";
-    try {
-      window.localStorage.setItem(PREFERENCE_KEY, JSON.stringify(preferences));
-    } catch {
-      // Preferences remain available for the current page when storage is unavailable.
-    }
+    savePreferences(preferences);
   }, [preferences, preferencesReady]);
 
   const value = useMemo(

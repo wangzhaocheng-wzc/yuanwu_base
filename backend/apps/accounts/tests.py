@@ -103,3 +103,11 @@ class EmailAuthenticationApiTests(APITestCase):
         self.assertEqual(login.status_code, status.HTTP_200_OK)
         self.assertIn("access", login.data)
         self.assertIn("refresh", login.data)
+
+        refreshed = self.client.post(
+            reverse("auth-token-refresh"),
+            {"refresh": login.data["refresh"]},
+            format="json",
+        )
+        self.assertEqual(refreshed.status_code, status.HTTP_200_OK)
+        self.assertIn("access", refreshed.data)

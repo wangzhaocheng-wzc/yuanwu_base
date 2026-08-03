@@ -11,6 +11,7 @@ class Course(models.Model):
     is_published = models.BooleanField(default=False)
     access_days = models.PositiveIntegerField(null=True, blank=True)
     estimated_duration_minutes = models.PositiveIntegerField(default=0)
+    seed_key = models.CharField(max_length=64, unique=True, null=True, blank=True)
 
     def __str__(self):
         return self.title

@@ -99,6 +99,16 @@ class PendingGrantClaimApiTests(APITestCase):
         self.assertFalse(created)
         self.assertEqual(duplicate.id, self.grant.id)
 
+        with self.assertRaisesMessage(ValueError, "幂等键已被其他授权请求使用"):
+            grant_course_access(
+                course=self.course,
+                identity_type=PendingIdentity.Type.PHONE,
+                identity_value="13800138000",
+                source_type=CourseGrant.Source.LIVE_BATCH,
+                source_reference="different-batch",
+                idempotency_key="batch-2026-001:learner:course",
+            )
+
         self.grant.pending_identity.expires_at = timezone.now() - timedelta(seconds=1)
         self.grant.pending_identity.save(update_fields=("expires_at",))
         call_command("expire_pending_grants")

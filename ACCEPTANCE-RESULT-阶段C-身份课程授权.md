@@ -22,6 +22,7 @@
 | 旧 `Enrollment` 可追溯迁移 | 通过 | Django MigrationExecutor 测试 |
 | 首发课程初始化幂等 | 通过 | Django management command 测试 |
 | Next.js 生产构建 | 通过 | `npm run build` |
+| 主题语言偏好与最小会话存储 | 通过 | Node 前端测试 |
 | 未提交模型变更检查 | 通过 | `manage.py makemigrations --check --dry-run` |
 
 ## 尚未纳入本阶段

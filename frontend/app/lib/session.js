@@ -1,5 +1,7 @@
 const SESSION_KEY = "yuanwu.auth:v1";
 
+import { apiFetch } from "./api.js";
+
 export function loadSession() {
   if (typeof window === "undefined") return null;
   try {
@@ -31,3 +33,19 @@ export function clearSession() {
   }
 }
 
+export async function refreshSession() {
+  const current = loadSession();
+  if (!current?.refresh) return null;
+  try {
+    const tokens = await apiFetch("/auth/token/refresh/", {
+      method: "POST",
+      body: JSON.stringify({ refresh: current.refresh }),
+    });
+    const next = { access: tokens.access, refresh: tokens.refresh || current.refresh };
+    saveSession(next);
+    return next;
+  } catch {
+    clearSession();
+    return null;
+  }
+}

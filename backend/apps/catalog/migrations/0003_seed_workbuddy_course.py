@@ -1,4 +1,4 @@
-from django.db import migrations
+from django.db import migrations, models
 
 
 LESSONS = [
@@ -16,7 +16,7 @@ LESSONS = [
 def seed_workbuddy_course(apps, schema_editor):
     Course = apps.get_model("catalog", "Course")
     Lesson = apps.get_model("catalog", "Lesson")
-    course, _ = Course.objects.get_or_create(
+    course, created = Course.objects.get_or_create(
         slug="workbuddy-enterprise-practice",
         defaults={
             "title": "WorkBuddy 企业实战课程",
@@ -28,6 +28,9 @@ def seed_workbuddy_course(apps, schema_editor):
             "estimated_duration_minutes": 1200,
         },
     )
+    if created:
+        course.seed_key = "workbuddy-v1"
+        course.save(update_fields=("seed_key",))
     for order, title in enumerate(LESSONS, start=1):
         Lesson.objects.get_or_create(
             course=course,
@@ -42,6 +45,23 @@ def seed_workbuddy_course(apps, schema_editor):
         )
 
 
+def remove_seeded_workbuddy_course(apps, schema_editor):
+    Course = apps.get_model("catalog", "Course")
+    Course.objects.filter(seed_key="workbuddy-v1").delete()
+
+
 class Migration(migrations.Migration):
     dependencies = [("catalog", "0002_course_presentation_fields")]
-    operations = [migrations.RunPython(seed_workbuddy_course, migrations.RunPython.noop)]
+    operations = [
+        migrations.AddField(
+            model_name="course",
+            name="seed_key",
+            field=models.CharField(
+                blank=True,
+                max_length=64,
+                null=True,
+                unique=True,
+            ),
+        ),
+        migrations.RunPython(seed_workbuddy_course, remove_seeded_workbuddy_course),
+    ]

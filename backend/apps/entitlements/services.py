@@ -8,6 +8,36 @@ from apps.accounts.models import AccountIdentity, normalize_identity_value
 from .models import CourseGrant, PendingIdentity
 
 
+def _ensure_idempotent_match(
+    grant,
+    *,
+    course,
+    normalized_value,
+    identity_type,
+    verified_identity,
+    source_type,
+    source_reference,
+    valid_until,
+):
+    same_owner = (
+        grant.user_id == verified_identity.user_id and grant.pending_identity_id is None
+        if verified_identity
+        else grant.user_id is None
+        and grant.pending_identity is not None
+        and grant.pending_identity.identity_type == identity_type
+        and grant.pending_identity.normalized_value == normalized_value
+    )
+    same_request = (
+        grant.course_id == course.id
+        and grant.source_type == source_type
+        and grant.source_reference == source_reference
+        and grant.valid_until == valid_until
+        and same_owner
+    )
+    if not same_request:
+        raise ValueError("幂等键已被其他授权请求使用。")
+
+
 @transaction.atomic
 def grant_course_access(
     *,
@@ -30,10 +60,6 @@ def grant_course_access(
     if claim_window <= timedelta(0):
         raise ValueError("待认领有效期必须大于零。")
 
-    existing = CourseGrant.objects.select_for_update().filter(idempotency_key=idempotency_key).first()
-    if existing:
-        return existing, False
-
     normalized_value = normalize_identity_value(identity_type, identity_value)
     if identity_type == PendingIdentity.Type.EMAIL and "@" not in normalized_value:
         raise ValueError("请输入有效邮箱。")
@@ -46,6 +72,21 @@ def grant_course_access(
         normalized_value=normalized_value,
         verified_at__isnull=False,
     ).select_related("user").first()
+    existing = CourseGrant.objects.select_for_update().select_related("pending_identity").filter(
+        idempotency_key=idempotency_key
+    ).first()
+    if existing:
+        _ensure_idempotent_match(
+            existing,
+            course=course,
+            normalized_value=normalized_value,
+            identity_type=identity_type,
+            verified_identity=verified_identity,
+            source_type=source_type,
+            source_reference=source_reference,
+            valid_until=valid_until,
+        )
+        return existing, False
 
     try:
         with transaction.atomic():
@@ -79,7 +120,22 @@ def grant_course_access(
             )
             return grant, True
     except IntegrityError:
-        return CourseGrant.objects.get(idempotency_key=idempotency_key), False
+        existing = CourseGrant.objects.select_related("pending_identity").filter(
+            idempotency_key=idempotency_key
+        ).first()
+        if not existing:
+            raise
+        _ensure_idempotent_match(
+            existing,
+            course=course,
+            normalized_value=normalized_value,
+            identity_type=identity_type,
+            verified_identity=verified_identity,
+            source_type=source_type,
+            source_reference=source_reference,
+            valid_until=valid_until,
+        )
+        return existing, False
 
 
 @transaction.atomic

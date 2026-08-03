@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
-import { clearSession, loadSession } from "../lib/session";
+import { clearSession, loadSession, refreshSession } from "../lib/session";
 import { usePresentation } from "../presentation-provider";
 import SiteHeader from "../site-header";
 
@@ -23,7 +23,17 @@ export default function LearningPage() {
       return;
     }
     setState((current) => ({ ...current, status: "loading", error: "" }));
-    apiFetch("/learning/courses/", { token: session.access })
+    const requestCourses = async () => {
+      try {
+        return await apiFetch("/learning/courses/", { token: session.access });
+      } catch (error) {
+        if (error.status !== 401) throw error;
+        const renewed = await refreshSession();
+        if (!renewed) throw error;
+        return apiFetch("/learning/courses/", { token: renewed.access });
+      }
+    };
+    requestCourses()
       .then((courses) => setState({ status: "ready", courses, error: "" }))
       .catch((error) => {
         if (error.status === 401) {
@@ -44,4 +54,3 @@ export default function LearningPage() {
     {state.courses.map((course) => <article className="learning-card" key={course.id}><div className="learning-number">AI<span>COURSE</span></div><div><p className="eyebrow">WORKBUDDY × CODEX</p><h2>{course.title}</h2><p>{course.summary}</p><div className="grant-meta"><span>{text.source}: {course.grant_sources.map((source) => text.sources[source] || source).join(" · ")}</span><span>{course.valid_until ? new Date(course.valid_until).toLocaleDateString(locale === "en" ? "en-US" : "zh-CN") : text.permanent}</span></div></div><Link className="button" href={`/courses/${course.slug}`}>{text.continue}</Link></article>)}
   </section></main>;
 }
-

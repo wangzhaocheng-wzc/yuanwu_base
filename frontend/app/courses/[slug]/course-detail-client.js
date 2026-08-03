@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../../lib/api";
-import { clearSession, loadSession } from "../../lib/session";
+import { clearSession, loadSession, refreshSession } from "../../lib/session";
 import { usePresentation } from "../../presentation-provider";
 import SiteHeader from "../../site-header";
 
@@ -24,6 +24,8 @@ export default function CourseDetailClient({ slug }) {
         return await apiFetch(`/courses/${slug}/`, { token: session?.access });
       } catch (error) {
         if (session && error.status === 401) {
+          const renewed = await refreshSession();
+          if (renewed) return apiFetch(`/courses/${slug}/`, { token: renewed.access });
           clearSession();
           return apiFetch(`/courses/${slug}/`);
         }

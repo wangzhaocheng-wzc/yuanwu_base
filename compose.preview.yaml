@@ -11,7 +11,7 @@ services:
   api:
     build: ./backend
     environment:
-      DJANGO_SECRET_KEY: preview-only-secret-key-not-for-production
+      DJANGO_SECRET_KEY: ${PREVIEW_DJANGO_SECRET_KEY:?set PREVIEW_DJANGO_SECRET_KEY in the preview env file}
       DJANGO_DEBUG: "false"
       DJANGO_ALLOWED_HOSTS: 192.168.2.154,localhost,127.0.0.1
       SQLITE_DATABASE_PATH: /data/db.sqlite3
