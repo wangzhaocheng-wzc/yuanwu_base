@@ -10,6 +10,7 @@ class Course(models.Model):
     is_free = models.BooleanField(default=False)
     is_published = models.BooleanField(default=False)
     access_days = models.PositiveIntegerField(null=True, blank=True)
+    estimated_duration_minutes = models.PositiveIntegerField(default=0)
 
     def __str__(self):
         return self.title
@@ -21,6 +22,7 @@ class Lesson(models.Model):
     order = models.PositiveIntegerField()
     duration_seconds = models.PositiveIntegerField(default=0)
     is_preview = models.BooleanField(default=False)
+    is_published = models.BooleanField(default=False)
     video_provider_id = models.CharField(max_length=255, blank=True)
 
     class Meta:
@@ -50,4 +52,3 @@ class Enrollment(models.Model):
     def active(self):
         from django.utils import timezone
         return not self.revoked_at and (not self.valid_until or self.valid_until > timezone.now())
-

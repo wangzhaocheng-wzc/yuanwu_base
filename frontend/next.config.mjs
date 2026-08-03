@@ -5,7 +5,7 @@ const nextConfig = {
     return [
       {
         source: "/api/:path*",
-        destination: "http://api:8000/api/:path*",
+        destination: `${process.env.API_PROXY_TARGET || "http://api:8000"}/api/:path*`,
       },
     ];
   },

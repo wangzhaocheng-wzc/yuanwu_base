@@ -1,24 +1,46 @@
 from django.utils import timezone
 from rest_framework import permissions, response, views
-from apps.catalog.models import Enrollment, Lesson
+from apps.catalog.models import Lesson
+from apps.entitlements.models import CourseGrant
+from apps.entitlements.services import user_has_course_access
 from .models import LessonProgress
 
 
 class MyCoursesView(views.APIView):
     def get(self, request):
-        active = [item for item in Enrollment.objects.select_related("course").filter(user=request.user) if item.active]
-        return response.Response([{"id": item.course.id, "title": item.course.title, "slug": item.course.slug, "source": item.source} for item in active])
+        grants = CourseGrant.objects.effective().filter(user=request.user).select_related("course").order_by("course_id", "source_type")
+        courses = {}
+        for grant in grants:
+            item = courses.setdefault(
+                grant.course_id,
+                {
+                    "id": grant.course_id,
+                    "title": grant.course.title,
+                    "slug": grant.course.slug,
+                    "summary": grant.course.summary,
+                    "estimated_duration_minutes": grant.course.estimated_duration_minutes,
+                    "grant_sources": [],
+                    "valid_until": None,
+                },
+            )
+            if grant.source_type not in item["grant_sources"]:
+                item["grant_sources"].append(grant.source_type)
+            if grant.valid_until and (item["valid_until"] is None or grant.valid_until > item["valid_until"]):
+                item["valid_until"] = grant.valid_until
+        return response.Response(list(courses.values()))
 
 
 class ProgressView(views.APIView):
     def put(self, request, lesson_id):
         lesson = Lesson.objects.select_related("course").get(pk=lesson_id)
-        if not any(item.active for item in Enrollment.objects.filter(user=request.user, course=lesson.course)) and not lesson.is_preview:
+        if not lesson.is_published:
+            return response.Response({"code": "LESSON_NOT_PUBLISHED"}, status=404)
+        if not user_has_course_access(user=request.user, course=lesson.course) and not lesson.is_preview:
             return response.Response({"code": "NO_ACTIVE_ENROLLMENT"}, status=403)
         watched_seconds = max(0, int(request.data.get("watched_seconds", 0)))
-        progress, _ = LessonProgress.objects.update_or_create(user=request.user, lesson=lesson, defaults={"watched_seconds": watched_seconds})
-        if lesson.duration_seconds and watched_seconds / lesson.duration_seconds >= 0.9:
+        progress, _ = LessonProgress.objects.get_or_create(user=request.user, lesson=lesson)
+        progress.watched_seconds = max(progress.watched_seconds, watched_seconds)
+        if lesson.duration_seconds and progress.watched_seconds / lesson.duration_seconds >= 0.9:
             progress.completed_at = timezone.now()
-            progress.save(update_fields=("completed_at", "updated_at"))
+        progress.save(update_fields=("watched_seconds", "completed_at", "updated_at"))
         return response.Response({"lesson_id": lesson.id, "watched_seconds": progress.watched_seconds, "completed": bool(progress.completed_at)})
-
