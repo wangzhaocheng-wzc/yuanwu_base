@@ -1,7 +1,66 @@
+from datetime import timedelta
+
 from django.db import transaction
 from django.utils import timezone
 
+from apps.accounts.models import AccountIdentity, normalize_identity_value
+
 from .models import CourseGrant, PendingIdentity
+
+
+@transaction.atomic
+def grant_course_access(
+    *,
+    course,
+    identity_type,
+    identity_value,
+    source_type,
+    source_reference,
+    idempotency_key,
+    valid_until=None,
+    operator=None,
+    claim_window=timedelta(days=180),
+):
+    existing = CourseGrant.objects.select_for_update().filter(idempotency_key=idempotency_key).first()
+    if existing:
+        return existing, False
+
+    normalized_value = normalize_identity_value(identity_type, identity_value)
+    verified_identity = AccountIdentity.objects.filter(
+        identity_type=identity_type,
+        normalized_value=normalized_value,
+        verified_at__isnull=False,
+    ).select_related("user").first()
+
+    if verified_identity:
+        grant = CourseGrant.objects.create(
+            user=verified_identity.user,
+            course=course,
+            source_type=source_type,
+            source_reference=source_reference,
+            idempotency_key=idempotency_key,
+            status=CourseGrant.Status.ACTIVE,
+            valid_until=valid_until,
+            operator=operator,
+        )
+        return grant, True
+
+    pending_identity = PendingIdentity.objects.create(
+        identity_type=identity_type,
+        normalized_value=normalized_value,
+        expires_at=timezone.now() + claim_window,
+    )
+    grant = CourseGrant.objects.create(
+        pending_identity=pending_identity,
+        course=course,
+        source_type=source_type,
+        source_reference=source_reference,
+        idempotency_key=idempotency_key,
+        status=CourseGrant.Status.PENDING,
+        valid_until=valid_until,
+        operator=operator,
+    )
+    return grant, True
 
 
 @transaction.atomic
@@ -41,3 +100,23 @@ def claim_pending_grants(*, identity):
 def user_has_course_access(*, user, course):
     return CourseGrant.objects.effective().filter(user=user, course=course).exists()
 
+
+@transaction.atomic
+def revoke_course_grant(*, grant_id, reason, operator=None):
+    grant = CourseGrant.objects.select_for_update().get(pk=grant_id)
+    if grant.status == CourseGrant.Status.REVOKED:
+        return grant, False
+    grant.status = CourseGrant.Status.REVOKED
+    grant.revoked_at = timezone.now()
+    grant.revoked_reason = reason
+    grant.operator = operator
+    grant.save(update_fields=("status", "revoked_at", "revoked_reason", "operator"))
+    return grant, True
+
+
+def expire_pending_grants(*, at=None):
+    at = at or timezone.now()
+    return CourseGrant.objects.filter(
+        status=CourseGrant.Status.PENDING,
+        pending_identity__expires_at__lte=at,
+    ).update(status=CourseGrant.Status.EXPIRED)

@@ -10,7 +10,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("email", "password", "phone", "username")
+        fields = ("email", "password", "username")
         extra_kwargs = {"username": {"required": False}}
 
     def create(self, validated_data):

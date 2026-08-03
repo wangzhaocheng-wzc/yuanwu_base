@@ -8,13 +8,19 @@ def migrate_existing_identities(apps, schema_editor):
     AccountIdentity = apps.get_model("accounts", "AccountIdentity")
     now = timezone.now()
     identities = []
+    identity_owners = {}
+    conflicts = 0
     for user in User.objects.all().iterator():
         if user.email:
+            normalized_email = user.email.strip().lower()
+            owner = identity_owners.setdefault(("email", normalized_email), user.id)
+            if owner != user.id:
+                conflicts += 1
             identities.append(
                 AccountIdentity(
                     user_id=user.id,
                     identity_type="email",
-                    normalized_value=user.email.strip().lower(),
+                    normalized_value=normalized_email,
                     verified_at=now,
                     is_primary=True,
                 )
@@ -23,6 +29,9 @@ def migrate_existing_identities(apps, schema_editor):
             phone = "".join(character for character in user.phone if character.isdigit() or character == "+")
             if not phone.startswith("+") and len(phone) == 11:
                 phone = f"+86{phone}"
+            owner = identity_owners.setdefault(("phone", phone), user.id)
+            if owner != user.id:
+                conflicts += 1
             identities.append(
                 AccountIdentity(
                     user_id=user.id,
@@ -32,7 +41,11 @@ def migrate_existing_identities(apps, schema_editor):
                     is_primary=True,
                 )
             )
-    AccountIdentity.objects.bulk_create(identities, ignore_conflicts=True)
+    if conflicts:
+        raise RuntimeError(
+            f"检测到 {conflicts} 个归一化身份冲突；迁移已停止，请人工核验账号后重试。"
+        )
+    AccountIdentity.objects.bulk_create(identities)
 
 
 class Migration(migrations.Migration):

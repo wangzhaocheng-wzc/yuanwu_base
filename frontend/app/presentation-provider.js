@@ -5,9 +5,10 @@ import { getDictionary } from "./lib/i18n";
 
 const PREFERENCE_KEY = "yuanwu.presentation:v1";
 const PresentationContext = createContext(null);
+const DEFAULT_PREFERENCES = { theme: "dark", locale: "zh" };
 
 function loadPreferences() {
-  if (typeof window === "undefined") return { theme: "dark", locale: "zh" };
+  if (typeof window === "undefined") return DEFAULT_PREFERENCES;
   try {
     const saved = JSON.parse(window.localStorage.getItem(PREFERENCE_KEY) || "{}");
     return {
@@ -15,14 +16,21 @@ function loadPreferences() {
       locale: saved.locale === "en" ? "en" : "zh",
     };
   } catch {
-    return { theme: "dark", locale: "zh" };
+    return DEFAULT_PREFERENCES;
   }
 }
 
 export function PresentationProvider({ children }) {
-  const [preferences, setPreferences] = useState(loadPreferences);
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  const [preferencesReady, setPreferencesReady] = useState(false);
 
   useEffect(() => {
+    setPreferences(loadPreferences());
+    setPreferencesReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!preferencesReady) return;
     document.documentElement.dataset.theme = preferences.theme;
     document.documentElement.lang = preferences.locale === "en" ? "en" : "zh-CN";
     try {
@@ -30,7 +38,7 @@ export function PresentationProvider({ children }) {
     } catch {
       // Preferences remain available for the current page when storage is unavailable.
     }
-  }, [preferences]);
+  }, [preferences, preferencesReady]);
 
   const value = useMemo(
     () => ({
@@ -63,4 +71,3 @@ export function ThemeLocaleControls() {
     </div>
   );
 }
-

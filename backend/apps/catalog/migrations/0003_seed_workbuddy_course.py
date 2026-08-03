@@ -16,7 +16,7 @@ LESSONS = [
 def seed_workbuddy_course(apps, schema_editor):
     Course = apps.get_model("catalog", "Course")
     Lesson = apps.get_model("catalog", "Lesson")
-    course, _ = Course.objects.update_or_create(
+    course, _ = Course.objects.get_or_create(
         slug="workbuddy-enterprise-practice",
         defaults={
             "title": "WorkBuddy 企业实战课程",
@@ -29,7 +29,7 @@ def seed_workbuddy_course(apps, schema_editor):
         },
     )
     for order, title in enumerate(LESSONS, start=1):
-        Lesson.objects.update_or_create(
+        Lesson.objects.get_or_create(
             course=course,
             order=order,
             defaults={

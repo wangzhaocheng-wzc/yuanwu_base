@@ -21,13 +21,23 @@ class MyCoursesView(views.APIView):
                     "estimated_duration_minutes": grant.course.estimated_duration_minutes,
                     "grant_sources": [],
                     "valid_until": None,
+                    "has_permanent_grant": False,
                 },
             )
             if grant.source_type not in item["grant_sources"]:
                 item["grant_sources"].append(grant.source_type)
-            if grant.valid_until and (item["valid_until"] is None or grant.valid_until > item["valid_until"]):
+            if grant.valid_until is None:
+                item["has_permanent_grant"] = True
+                item["valid_until"] = None
+            elif not item["has_permanent_grant"] and (
+                item["valid_until"] is None or grant.valid_until > item["valid_until"]
+            ):
                 item["valid_until"] = grant.valid_until
-        return response.Response(list(courses.values()))
+        result = []
+        for item in courses.values():
+            item.pop("has_permanent_grant")
+            result.append(item)
+        return response.Response(result)
 
 
 class ProgressView(views.APIView):

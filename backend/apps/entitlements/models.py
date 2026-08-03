@@ -102,5 +102,13 @@ class CourseGrant(models.Model):
             models.CheckConstraint(
                 check=(Q(user__isnull=False, pending_identity__isnull=True) | Q(user__isnull=True, pending_identity__isnull=False)),
                 name="grant_has_one_owner",
-            )
+            ),
+            models.CheckConstraint(
+                check=~Q(status="pending") | Q(user__isnull=True, pending_identity__isnull=False),
+                name="pending_grant_has_pending_identity",
+            ),
+            models.CheckConstraint(
+                check=~Q(status="active") | Q(user__isnull=False, pending_identity__isnull=True),
+                name="active_grant_has_user",
+            ),
         ]

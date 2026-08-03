@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../../lib/api";
+import { loadSession } from "../../lib/session";
 import { usePresentation } from "../../presentation-provider";
 import SiteHeader from "../../site-header";
 
@@ -17,7 +18,8 @@ export default function CourseDetailClient({ slug }) {
   const [state, setState] = useState({ status: "loading", course: null, error: "" });
   const loadCourse = useCallback(() => {
     setState({ status: "loading", course: null, error: "" });
-    apiFetch(`/courses/${slug}/`).then((course) => setState({ status: "ready", course, error: "" })).catch((error) => setState({ status: "error", course: null, error: error.message }));
+    const session = loadSession();
+    apiFetch(`/courses/${slug}/`, { token: session?.access }).then((course) => setState({ status: "ready", course, error: "" })).catch((error) => setState({ status: "error", course: null, error: error.message }));
   }, [slug]);
   useEffect(loadCourse, [loadCourse]);
 
@@ -28,4 +30,3 @@ export default function CourseDetailClient({ slug }) {
     {state.course ? <><div className="course-detail-grid"><div><p className="eyebrow">WORKBUDDY × CODEX</p><h1>{state.course.title}</h1><p className="intro">{state.course.summary}</p><div className="detail-points"><span>{text.audience}</span><span>{state.course.lessons.length} {text.lessons} · {Math.round(state.course.estimated_duration_minutes / 60)} {text.hours}</span><span>{text.open}</span></div></div><aside className="purchase-card"><span className="badge">{state.course.is_free ? "FREE" : "FLAGSHIP PROGRAM"}</span><strong className="price">{state.course.is_free ? "¥0" : `¥${(state.course.price_fen / 100).toFixed(0)}`}</strong><Link className="button wide" href="/login">{text.buy}</Link><button className="ghost wide" type="button" disabled>{text.preview} · {text.unavailable}</button><small>{text.pending}</small></aside></div><section className="curriculum"><p className="eyebrow">08 / MODULES</p><h2>{text.curriculum}</h2><ol>{state.course.lessons.map((lesson) => <li key={lesson.id}><span>{String(lesson.order).padStart(2, "0")}</span><div><strong>{lesson.title}</strong><small>{lesson.is_preview ? text.preview : text.unavailable}</small></div></li>)}</ol></section></> : null}
   </section></main>;
 }
-

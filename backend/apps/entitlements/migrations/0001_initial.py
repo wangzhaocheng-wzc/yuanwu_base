@@ -74,7 +74,11 @@ class Migration(migrations.Migration):
             ],
             options={
                 "indexes": [models.Index(fields=["user", "course", "status"], name="grant_user_course_status"), models.Index(fields=["pending_identity", "status"], name="grant_pending_status")],
-                "constraints": [models.CheckConstraint(check=Q(("pending_identity__isnull", True), ("user__isnull", False), _connector="AND") | Q(("pending_identity__isnull", False), ("user__isnull", True), _connector="AND"), name="grant_has_one_owner")],
+                "constraints": [
+                    models.CheckConstraint(check=Q(("pending_identity__isnull", True), ("user__isnull", False), _connector="AND") | Q(("pending_identity__isnull", False), ("user__isnull", True), _connector="AND"), name="grant_has_one_owner"),
+                    models.CheckConstraint(check=~Q(("status", "pending")) | Q(("pending_identity__isnull", False), ("user__isnull", True)), name="pending_grant_has_pending_identity"),
+                    models.CheckConstraint(check=~Q(("status", "active")) | Q(("pending_identity__isnull", True), ("user__isnull", False)), name="active_grant_has_user"),
+                ],
             },
         ),
         migrations.RunPython(migrate_legacy_enrollments, migrations.RunPython.noop),

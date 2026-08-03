@@ -3,11 +3,27 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import AccountIdentity, IdentityVerificationChallenge
+from apps.accounts.models import AccountIdentity, IdentityVerificationChallenge, User
 
 
 @override_settings(IDENTITY_VERIFICATION_ECHO_CODE=True)
 class EmailAuthenticationApiTests(APITestCase):
+    def test_registration_does_not_bind_unverified_phone(self):
+        registration = self.client.post(
+            reverse("auth-register"),
+            {
+                "email": "no-phone@example.com",
+                "password": "secure-pass-2026",
+                "phone": "13800138000",
+            },
+            format="json",
+        )
+
+        self.assertEqual(registration.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email="no-phone@example.com")
+        self.assertIsNone(user.phone)
+        self.assertFalse(user.identities.filter(identity_type=AccountIdentity.Type.PHONE).exists())
+
     def test_wrong_verification_code_counts_toward_attempt_limit(self):
         registration = self.client.post(
             reverse("auth-register"),
