@@ -5,7 +5,7 @@
 ## 本地启动
 
 1. 复制 `.env.example` 为 `.env`，本地不配置 MySQL 时可直接使用 SQLite。
-2. 后端：`cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python manage.py migrate && .venv/bin/python manage.py runserver`。数据库迁移会幂等写入首发的 WorkBuddy 企业实战课程。
+2. 后端：`cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python manage.py migrate && .venv/bin/python manage.py seed_workbuddy_course && .venv/bin/python manage.py runserver`。初始化命令会幂等写入首发的 WorkBuddy 企业实战课程。
 3. 前端：`cd frontend && npm install && API_PROXY_TARGET=http://127.0.0.1:8000 npm run dev`。Docker 环境默认通过 `http://api:8000` 访问后端。
 
 ## 阶段 C 已实现能力

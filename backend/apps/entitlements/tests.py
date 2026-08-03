@@ -21,7 +21,12 @@ class PendingGrantClaimApiTests(APITestCase):
             username="learner",
             password="secure-pass-2026",
         )
-        self.course = Course.objects.get(slug="workbuddy-enterprise-practice")
+        self.course = Course.objects.create(
+            title="WorkBuddy 企业实战课程",
+            slug="workbuddy-enterprise-practice",
+            price_fen=23900,
+            is_published=True,
+        )
         self.grant, _ = grant_course_access(
             course=self.course,
             identity_type=PendingIdentity.Type.PHONE,
@@ -107,6 +112,16 @@ class PendingGrantClaimApiTests(APITestCase):
                 source_type=CourseGrant.Source.LIVE_BATCH,
                 source_reference="different-batch",
                 idempotency_key="batch-2026-001:learner:course",
+            )
+        with self.assertRaisesMessage(ValueError, "幂等键已被其他授权请求使用"):
+            grant_course_access(
+                course=self.course,
+                identity_type=PendingIdentity.Type.PHONE,
+                identity_value="13800138000",
+                source_type=CourseGrant.Source.LIVE_BATCH,
+                source_reference="batch-2026-001",
+                idempotency_key="batch-2026-001:learner:course",
+                claim_window=timedelta(days=30),
             )
 
         self.grant.pending_identity.expires_at = timezone.now() - timedelta(seconds=1)

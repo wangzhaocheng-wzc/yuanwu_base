@@ -18,6 +18,8 @@ def _ensure_idempotent_match(
     source_type,
     source_reference,
     valid_until,
+    operator,
+    claim_window_seconds,
 ):
     same_owner = (
         grant.user_id == verified_identity.user_id and grant.pending_identity_id is None
@@ -32,6 +34,8 @@ def _ensure_idempotent_match(
         and grant.source_type == source_type
         and grant.source_reference == source_reference
         and grant.valid_until == valid_until
+        and grant.operator_id == (operator.id if operator else None)
+        and grant.claim_window_seconds == claim_window_seconds
         and same_owner
     )
     if not same_request:
@@ -59,6 +63,7 @@ def grant_course_access(
         raise ValueError("来源凭证和幂等键不能为空。")
     if claim_window <= timedelta(0):
         raise ValueError("待认领有效期必须大于零。")
+    claim_window_seconds = int(claim_window.total_seconds())
 
     normalized_value = normalize_identity_value(identity_type, identity_value)
     if identity_type == PendingIdentity.Type.EMAIL and "@" not in normalized_value:
@@ -85,6 +90,8 @@ def grant_course_access(
             source_type=source_type,
             source_reference=source_reference,
             valid_until=valid_until,
+            operator=operator,
+            claim_window_seconds=claim_window_seconds,
         )
         return existing, False
 
@@ -98,6 +105,7 @@ def grant_course_access(
                     source_reference=source_reference,
                     idempotency_key=idempotency_key,
                     status=CourseGrant.Status.ACTIVE,
+                    claim_window_seconds=claim_window_seconds,
                     valid_until=valid_until,
                     operator=operator,
                 )
@@ -115,6 +123,7 @@ def grant_course_access(
                 source_reference=source_reference,
                 idempotency_key=idempotency_key,
                 status=CourseGrant.Status.PENDING,
+                claim_window_seconds=claim_window_seconds,
                 valid_until=valid_until,
                 operator=operator,
             )
@@ -134,6 +143,8 @@ def grant_course_access(
             source_type=source_type,
             source_reference=source_reference,
             valid_until=valid_until,
+            operator=operator,
+            claim_window_seconds=claim_window_seconds,
         )
         return existing, False
 

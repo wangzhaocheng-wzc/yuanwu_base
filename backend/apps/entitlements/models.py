@@ -76,6 +76,7 @@ class CourseGrant(models.Model):
     source_type = models.CharField(max_length=32, choices=Source.choices)
     source_reference = models.CharField(max_length=128)
     idempotency_key = models.CharField(max_length=191, unique=True)
+    claim_window_seconds = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=16, choices=Status.choices)
     valid_from = models.DateTimeField(default=timezone.now)
     valid_until = models.DateTimeField(null=True, blank=True)
