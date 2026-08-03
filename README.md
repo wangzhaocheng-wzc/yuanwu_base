@@ -24,4 +24,10 @@
 - 数据库模型：`cd backend && .venv/bin/python manage.py makemigrations --check --dry-run`
 - 前端：`cd frontend && npm run build`
 
+## 测试服务器隔离预览
+
+`compose.preview.yaml` 仅启动 Web 与 API，使用独立 SQLite 数据卷，不读取现有 `.env`、MySQL 或 Redis。通过以下方式启动时，官网监听宿主机 3003 端口：
+
+`docker-compose -p yuanwu-course-phase-c -f compose.preview.yaml up -d --build`
+
 真实密码、数据库连接串和供应商密钥只能保存在 `.env` 或服务器环境变量中，禁止提交。

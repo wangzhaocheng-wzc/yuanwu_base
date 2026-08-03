@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../../lib/api";
-import { loadSession } from "../../lib/session";
+import { clearSession, loadSession } from "../../lib/session";
 import { usePresentation } from "../../presentation-provider";
 import SiteHeader from "../../site-header";
 
@@ -19,7 +19,18 @@ export default function CourseDetailClient({ slug }) {
   const loadCourse = useCallback(() => {
     setState({ status: "loading", course: null, error: "" });
     const session = loadSession();
-    apiFetch(`/courses/${slug}/`, { token: session?.access }).then((course) => setState({ status: "ready", course, error: "" })).catch((error) => setState({ status: "error", course: null, error: error.message }));
+    const requestCourse = async () => {
+      try {
+        return await apiFetch(`/courses/${slug}/`, { token: session?.access });
+      } catch (error) {
+        if (session && error.status === 401) {
+          clearSession();
+          return apiFetch(`/courses/${slug}/`);
+        }
+        throw error;
+      }
+    };
+    requestCourse().then((course) => setState({ status: "ready", course, error: "" })).catch((error) => setState({ status: "error", course: null, error: error.message }));
   }, [slug]);
   useEffect(loadCourse, [loadCourse]);
 

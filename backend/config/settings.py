@@ -50,4 +50,10 @@ CORS_ALLOWED_ORIGINS = [origin for origin in os.getenv("CORS_ALLOWED_ORIGINS", "
 REST_FRAMEWORK = {"DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework_simplejwt.authentication.JWTAuthentication"], "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"]}
 CELERY_BROKER_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = CELERY_BROKER_URL
+CELERY_BEAT_SCHEDULE = {
+    "expire-pending-course-grants-daily": {
+        "task": "apps.entitlements.tasks.expire_pending_course_grants",
+        "schedule": 86400.0,
+    }
+}
 IDENTITY_VERIFICATION_ECHO_CODE = os.getenv("IDENTITY_VERIFICATION_ECHO_CODE", "false").lower() == "true"

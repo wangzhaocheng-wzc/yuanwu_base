@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.test import override_settings
+from django.core.management import call_command
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -9,7 +10,7 @@ from rest_framework.test import APITestCase
 from apps.accounts.models import User
 from apps.catalog.models import Course
 from apps.entitlements.models import CourseGrant, PendingIdentity
-from apps.entitlements.services import expire_pending_grants, grant_course_access, revoke_course_grant
+from apps.entitlements.services import grant_course_access, revoke_course_grant
 
 
 @override_settings(IDENTITY_VERIFICATION_ECHO_CODE=True)
@@ -100,7 +101,7 @@ class PendingGrantClaimApiTests(APITestCase):
 
         self.grant.pending_identity.expires_at = timezone.now() - timedelta(seconds=1)
         self.grant.pending_identity.save(update_fields=("expires_at",))
-        self.assertEqual(expire_pending_grants(), 1)
+        call_command("expire_pending_grants")
         self.grant.refresh_from_db()
         self.assertEqual(self.grant.status, CourseGrant.Status.EXPIRED)
 

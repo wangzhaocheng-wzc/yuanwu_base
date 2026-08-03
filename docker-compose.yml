@@ -28,6 +28,14 @@ services:
     command: celery -A config worker --loglevel=INFO
     depends_on: [redis]
     restart: unless-stopped
+  beat:
+    build: ./backend
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    command: celery -A config beat --loglevel=INFO
+    depends_on: [redis]
+    restart: unless-stopped
   redis:
     image: registry.cn-hangzhou.aliyuncs.com/econage-tool/redis:6.2.16
     restart: unless-stopped

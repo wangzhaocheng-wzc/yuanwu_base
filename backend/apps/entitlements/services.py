@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.accounts.models import AccountIdentity, normalize_identity_value
@@ -21,46 +21,65 @@ def grant_course_access(
     operator=None,
     claim_window=timedelta(days=180),
 ):
+    if identity_type not in PendingIdentity.Type.values:
+        raise ValueError("不支持的身份类型。")
+    if source_type not in CourseGrant.Source.values:
+        raise ValueError("不支持的授权来源。")
+    if not source_reference.strip() or not idempotency_key.strip():
+        raise ValueError("来源凭证和幂等键不能为空。")
+    if claim_window <= timedelta(0):
+        raise ValueError("待认领有效期必须大于零。")
+
     existing = CourseGrant.objects.select_for_update().filter(idempotency_key=idempotency_key).first()
     if existing:
         return existing, False
 
     normalized_value = normalize_identity_value(identity_type, identity_value)
+    if identity_type == PendingIdentity.Type.EMAIL and "@" not in normalized_value:
+        raise ValueError("请输入有效邮箱。")
+    if identity_type == PendingIdentity.Type.PHONE and not (
+        normalized_value.startswith("+86") and len(normalized_value) == 14
+    ):
+        raise ValueError("请输入有效的中国大陆手机号。")
     verified_identity = AccountIdentity.objects.filter(
         identity_type=identity_type,
         normalized_value=normalized_value,
         verified_at__isnull=False,
     ).select_related("user").first()
 
-    if verified_identity:
-        grant = CourseGrant.objects.create(
-            user=verified_identity.user,
-            course=course,
-            source_type=source_type,
-            source_reference=source_reference,
-            idempotency_key=idempotency_key,
-            status=CourseGrant.Status.ACTIVE,
-            valid_until=valid_until,
-            operator=operator,
-        )
-        return grant, True
+    try:
+        with transaction.atomic():
+            if verified_identity:
+                grant = CourseGrant.objects.create(
+                    user=verified_identity.user,
+                    course=course,
+                    source_type=source_type,
+                    source_reference=source_reference,
+                    idempotency_key=idempotency_key,
+                    status=CourseGrant.Status.ACTIVE,
+                    valid_until=valid_until,
+                    operator=operator,
+                )
+                return grant, True
 
-    pending_identity = PendingIdentity.objects.create(
-        identity_type=identity_type,
-        normalized_value=normalized_value,
-        expires_at=timezone.now() + claim_window,
-    )
-    grant = CourseGrant.objects.create(
-        pending_identity=pending_identity,
-        course=course,
-        source_type=source_type,
-        source_reference=source_reference,
-        idempotency_key=idempotency_key,
-        status=CourseGrant.Status.PENDING,
-        valid_until=valid_until,
-        operator=operator,
-    )
-    return grant, True
+            pending_identity = PendingIdentity.objects.create(
+                identity_type=identity_type,
+                normalized_value=normalized_value,
+                expires_at=timezone.now() + claim_window,
+            )
+            grant = CourseGrant.objects.create(
+                pending_identity=pending_identity,
+                course=course,
+                source_type=source_type,
+                source_reference=source_reference,
+                idempotency_key=idempotency_key,
+                status=CourseGrant.Status.PENDING,
+                valid_until=valid_until,
+                operator=operator,
+            )
+            return grant, True
+    except IntegrityError:
+        return CourseGrant.objects.get(idempotency_key=idempotency_key), False
 
 
 @transaction.atomic
@@ -103,6 +122,9 @@ def user_has_course_access(*, user, course):
 
 @transaction.atomic
 def revoke_course_grant(*, grant_id, reason, operator=None):
+    reason = reason.strip()
+    if not reason:
+        raise ValueError("撤销原因不能为空。")
     grant = CourseGrant.objects.select_for_update().get(pk=grant_id)
     if grant.status == CourseGrant.Status.REVOKED:
         return grant, False
