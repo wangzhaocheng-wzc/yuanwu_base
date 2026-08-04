@@ -10,15 +10,13 @@ services:
 
   api:
     build: ./backend
+    env_file:
+      - .env.preview
     environment:
-      DJANGO_SECRET_KEY: ${PREVIEW_DJANGO_SECRET_KEY:?set PREVIEW_DJANGO_SECRET_KEY in the preview env file}
       DJANGO_DEBUG: "false"
       DJANGO_ALLOWED_HOSTS: 192.168.2.154,localhost,127.0.0.1
-      SQLITE_DATABASE_PATH: /data/db.sqlite3
       IDENTITY_VERIFICATION_ECHO_CODE: "true"
-    volumes:
-      - preview-data:/data
-    command: sh -c "python manage.py migrate --noinput && python manage.py seed_workbuddy_course && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2"
+    command: sh -c "python manage.py seed_workbuddy_course && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=3)"]
       interval: 5s
@@ -26,6 +24,3 @@ services:
       retries: 12
       start_period: 20s
     restart: unless-stopped
-
-volumes:
-  preview-data:

@@ -24,11 +24,15 @@
 - 数据库模型：`cd backend && .venv/bin/python manage.py makemigrations --check --dry-run`
 - 前端：`cd frontend && npm run build`
 
-## 测试服务器隔离预览
+## 测试服务器部署
 
-`compose.preview.yaml` 仅启动 Web 与 API，使用独立 SQLite 数据卷，不读取现有 `.env`、MySQL 或 Redis。默认监听宿主机 3003 端口；需要切换端口时，可在预览环境文件中设置 `PREVIEW_WEB_PORT`。
+`compose.preview.yaml` 仅启动本项目的 Web 与 API，使用专用 MySQL 库，不读取服务器其他项目的环境文件、数据库或 Redis。宿主机端口由预览环境文件的 `PREVIEW_WEB_PORT` 控制；原位更新时使用 `3000`。
 
-先在不提交的预览环境文件中设置随机 `PREVIEW_DJANGO_SECRET_KEY`，然后执行：
+先在服务器不提交的 `.env.preview` 中设置 `DJANGO_SECRET_KEY`、`MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_DATABASE`、`MYSQL_USER` 与 `MYSQL_PASSWORD`。迁移必须在启动应用容器前单独执行：
+
+`docker-compose --env-file .env.preview -p yuanwu-course-phase-c -f compose.preview.yaml run --rm api python manage.py migrate --noinput`
+
+迁移成功后再构建并原位启动：
 
 `docker-compose --env-file .env.preview -p yuanwu-course-phase-c -f compose.preview.yaml up -d --build`
 

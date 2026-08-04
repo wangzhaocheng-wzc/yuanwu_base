@@ -171,6 +171,14 @@
 
 ### 阶段E：视频与学习中心
 
+**当前实现状态（未部署）**
+
+- 已创建视频资产、字幕、断点续播/去重观看区间、个人实践清单的Django模型与迁移。
+- 已提供播放、进度、课程目录和实践清单接口；正式课时校验有效授权，试看课时可公开请求播放信息。
+- 已实现学习中心、课程目录与播放器页面；HLS播放器按需加载`hls.js`，正式课时展示缓慢移动的“昵称 + 脱敏邮箱”水印，前端在每15秒、暂停、播放结束和页面离开时提交观看区间。
+- 当前播放适配器默认不签发地址；腾讯云点播上传凭证、转码回调和短时播放签名仍待真实账号联调。未关联已就绪视频资产时，页面明确显示“视频待上传”。
+- 飞书课件已在飞书维护，按首版范围不在本平台展示或存储链接。
+
 **视频**
 
 - 腾讯云上传凭证和转码状态。
@@ -184,7 +192,6 @@
 - 课程目录和课时状态。
 - 播放心跳、观看区间合并和断点续播。
 - 90%去重覆盖标记已观看。
-- 飞书课件链接。
 - 简短实践目标和个人待办。
 
 **退出条件**
@@ -192,6 +199,10 @@
 - 未授权用户无法获得正式课时播放凭证。
 - 拖动或重复播放不能虚增观看覆盖率。
 - 手机和微信内置浏览器的播放链路通过。
+
+**剩余验收**
+
+- 前两项已有接口回归测试；仍需在接入腾讯云测试视频后，用手机和微信内置浏览器完成真实播放链路验收。
 
 ### 阶段F：存量学员批量开课
 
@@ -334,7 +345,7 @@
 | 删除与保留 | 订单、支付、退款、授权、导入、线索跟进与审计不做普通硬删除；采用状态撤销、失效或脱敏。用户注销另行走受控匿名化流程 |
 | 敏感数据 | 手机号、邮箱、企业联系人和回调原文按最小权限访问、页面脱敏、日志不完整输出；密钥、验证码明文、支付签名和永久视频地址不得入库 |
 
-### 8.3 已实现表（截至免费领取功能）
+### 8.3 已实现表（截至阶段E学习中心基础）
 
 下表以当前Django model为准。未特别说明的 `id` 均为主键。
 
@@ -371,22 +382,29 @@
 
 | 表（Model） | 字段 | 约束、索引与用途 |
 |---|---|---|
-| `learning_lessonprogress`（`LessonProgress`） | `user_id`、`lesson_id`、`watched_seconds`、`completed_at`、`updated_at` | 唯一约束：`(user_id, lesson_id)`。当前为最小进度记录；阶段E会扩展断点位置与去重观看区间，不能仅凭累计秒数判断真实完成度。 |
+| `learning_lessonprogress`（`LessonProgress`） | `user_id`、`lesson_id`、`watched_seconds`、`last_position_seconds`、`watched_ranges`、`completion_ratio`、`completed_at`、`updated_at` | 唯一约束：`(user_id, lesson_id)`。`watched_ranges`保存服务端合并后的非重叠`[start,end)`秒区间；仅以去重覆盖率达到90%标记完成，`last_position_seconds`用于断点续播。 |
 
-当前已实现的关系如下：用户可拥有多个身份、订单、授权和进度记录；课程可拥有多个课时、订单和授权；一个免费订单通过稳定幂等键对应一条免费来源授权；课时与用户组合只有一条进度记录。订单与课程授权采用 `PROTECT`，防止交易与权益账本被级联删除。
+#### 8.3.6 视频资产、字幕与个人实践（阶段E）
+
+| 表（Model） | 字段 | 约束、索引与用途 |
+|---|---|---|
+| `learning_videoasset`（`VideoAsset`） | `lesson_id`、`provider`、`provider_media_id`、`transcode_status`、`duration_seconds`、`published_at`、`created_at`、`updated_at` | `lesson_id`一对一；`(provider, provider_media_id)`唯一。只保存受控供应商资源标识和转码状态，绝不保存可公开复用的播放地址。 |
+| `learning_subtitletrack`（`SubtitleTrack`） | `lesson_id`、`language`、`format`（`srt`/`vtt`）、`asset_ref`、`status`、`created_at`、`updated_at` | 唯一：`(lesson_id, language, format)`。仅当播放适配器同时签发对应短时字幕地址时，接口才返回字幕。 |
+| `learning_practiceplan`（`PracticePlan`） | `user_id`、`lesson_id`、`goal`、`created_at`、`updated_at` | 唯一：`(user_id, lesson_id)`；`goal`最多200个纯文本字符，不支持富文本、附件、共享或教师批改。 |
+| `learning_practiceitem`（`PracticeItem`） | `practice_plan_id`、`content`、`sort_order`、`completed_at`、`created_at`、`updated_at` | 唯一：`(practice_plan_id, sort_order)`；`content`最多280个字符，每份清单最多20项，仅对创建者可见。 |
+
+当前已实现的关系如下：用户可拥有多个身份、订单、授权、进度和实践计划；课程可拥有多个课时、订单和授权；课时可关联一项视频资产和多条字幕轨道；一个免费订单通过稳定幂等键对应一条免费来源授权；课时与用户组合只有一条进度记录和一份实践计划。订单与课程授权采用 `PROTECT`，防止交易与权益账本被级联删除。
 
 ### 8.4 待实现表（目标结构与分阶段落位）
 
 除已在8.3.4落地的 `commerce_order` 外，以下表尚未创建；实施时必须先提交对应migration与测试。表名是推荐的Django应用前缀命名；若实现时发生字段调整，须同步更新本节、架构文档和接口契约。
 
-#### 8.4.1 课程扩展与视频资产（阶段E）
+#### 8.4.1 课程目录扩展（后续迭代）
 
 | 表 | 关键字段 | 关键约束与说明 |
 |---|---|---|
 | `catalog_category` | `name`、`slug`、`sort_order`、`status` | `slug` 唯一；第一版仅支持一级分类。 |
 | `catalog_chapter` | `course_id`、`title`、`sort_order`、`is_published` | 唯一：`(course_id, sort_order)`；用于把当前直接归属课程的课时扩展为章节目录。 |
-| `catalog_subtitle` | `lesson_id`、`language`、`format`（`srt`/`vtt`）、`asset_ref`、`status` | 唯一：`(lesson_id, language, format)`；仅存受控资源引用。 |
-| `catalog_videoasset` | `lesson_id`、`provider`、`provider_media_id`、`transcode_status`、`duration_seconds`、`published_at` | 唯一：`(provider, provider_media_id)`；腾讯云点播回调只更新转码与可用状态，不写入公开播放地址。 |
 
 #### 8.4.2 订单、支付与退款（阶段D）
 
@@ -403,15 +421,7 @@
 
 订单支付成功与创建 `CourseGrant(source_type=website)` 必须在同一事务或可恢复的持久补偿链路中完成；前端跳转到“支付成功”页面不能直接改变订单、支付或授权状态。
 
-#### 8.4.3 观看进度与个人实践清单（阶段E）
-
-| 表 | 关键字段 | 关键约束与说明 |
-|---|---|---|
-| `learning_lessonprogress`（扩展现有表） | 增加 `last_position_seconds`、`watched_ranges`（JSON）、`completion_ratio` | 保持`(user_id, lesson_id)`唯一。`watched_ranges`保存已合并、不可重叠的`[start,end)`秒区间；服务端在行锁内合并区间，达到90%覆盖率才写入`completed_at`。 |
-| `learning_practiceplan` | `user_id`、`lesson_id`、`goal`、`created_at`、`updated_at` | 唯一：`(user_id, lesson_id)`；`goal`为纯文本短目标，不支持富文本、附件、共享或教师批改。 |
-| `learning_practiceitem` | `practice_plan_id`、`content`、`sort_order`、`completed_at`、`created_at`、`updated_at` | 唯一：`(practice_plan_id, sort_order)`；仅为个人待办清单。 |
-
-#### 8.4.4 线下存量学员批量开课（阶段F）
+#### 8.4.3 线下存量学员批量开课（阶段F）
 
 运营人员一次选择一门或多门课程，整批学员获得相同课程集合；导入模板不支持对每行指定不同课程。
 
@@ -424,7 +434,7 @@
 
 对已注册用户，批量任务创建有效的 `CourseGrant`；对未注册用户，先创建 `PendingIdentity` 与待认领 `CourseGrant`。所有批量来源授权的 `source_reference` 使用批次、行和课程组成的稳定值，作为额外幂等与审计线索。
 
-#### 8.4.5 企业获客、发票、设备与运营支撑（阶段G至H）
+#### 8.4.4 企业获客、发票、设备与运营支撑（阶段G至H）
 
 | 表 | 关键字段 | 关键约束与说明 |
 |---|---|---|
