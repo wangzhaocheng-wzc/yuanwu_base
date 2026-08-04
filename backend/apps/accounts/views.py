@@ -58,6 +58,7 @@ class MeView(views.APIView):
                 "email": request.user.email,
                 "phone": request.user.phone,
                 "is_staff": request.user.is_staff,
+                "is_superuser": request.user.is_superuser,
                 "identities": identities,
             }
         )

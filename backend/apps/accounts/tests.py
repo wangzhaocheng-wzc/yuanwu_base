@@ -8,6 +8,20 @@ from apps.accounts.models import AccountIdentity, IdentityVerificationChallenge,
 
 @override_settings(IDENTITY_VERIFICATION_ECHO_CODE=True)
 class EmailAuthenticationApiTests(APITestCase):
+    def test_authenticated_user_profile_exposes_operations_flags(self):
+        operator = User.objects.create_superuser(
+            username="root-operator",
+            email="root-operator@example.com",
+            password="secure-pass-2026",
+        )
+        self.client.force_authenticate(operator)
+
+        profile = self.client.get(reverse("auth-me"))
+
+        self.assertEqual(profile.status_code, status.HTTP_200_OK)
+        self.assertTrue(profile.data["is_staff"])
+        self.assertTrue(profile.data["is_superuser"])
+
     def test_registration_accepts_a_display_name_with_spaces_and_generates_internal_username(self):
         registration = self.client.post(
             reverse("auth-register"),

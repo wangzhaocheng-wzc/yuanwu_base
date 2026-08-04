@@ -4,9 +4,9 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 待评审 |
-| 版本 | V1.0 |
-| 日期 | 2026-08-01 |
+| 状态 | 建设中：阶段F与阶段G首期已完成本地实现，待测试环境验收 |
+| 版本 | V1.1 |
+| 日期 | 2026-08-04 |
 | 关联文档 | PRD、开发架构、验收方案 |
 | 适用范围 | 第一版响应式网站 |
 
@@ -206,21 +206,30 @@
 
 ### 阶段F：存量学员批量开课
 
-- 下载导入模板。
-- 选择一门或多门课程。
-- 上传手机号和邮箱名单。
-- 预览、格式校验、重复检测和身份冲突。
-- 幂等执行和部分失败记录。
-- 已注册用户直接授权。
-- 未注册身份生成180天待认领。
-- 短信或邮件通知。
-- 按批次精确撤销。
+**当前实现状态（本地分支，待部署验收）**
+
+- 已提供仅限运营人员访问的`.xlsx`模板下载；表头固定为`姓名`、`手机号`、`邮箱`，手机号或邮箱至少填写一项。
+- 已实现“选择一门或多门已发布课程 → 上传 → 预览 → 明确执行”的流程；一个批次内所有学员共享同一课程集合和有效期（留空为永久）。
+- 预览只保存批次、来源文件名、SHA-256摘要、行级校验结果和课程集合，不保存原始Excel，也不会创建`CourseGrant`。
+- 已实现姓名/手机号/邮箱格式校验、文件内手机号或邮箱重复识别、已验证身份匹配，以及手机号和邮箱命中不同账号时的身份冲突拦截。
+- 已注册且命中一个账号的学员直接授权；未注册学员按其填写的每个身份分别创建180天待认领授权；同一批次再次执行使用稳定幂等键，不重复创建授权。
+- 已实现仅超级管理员可用的按批次撤销，且必须填写原因；撤销只作用于该批次关联的有效或待认领授权，不影响购买、免费领取、管理员赠送或其他批次来源。
+- 通知目前仅把已执行行标记为`pending`待发送，不调用短信或邮件服务，也不显示为“已通知”。
+
+**首期接口契约**
+
+- `GET /api/ops/grant-batches/template/`：下载Excel模板。
+- `POST /api/ops/grant-batches/preview/`：创建预览；`multipart`字段为`name`、`course_ids`（JSON数组）、`file`、可选`valid_until`。
+- `POST /api/ops/grant-batches/{id}/execute/`：显式执行预览批次；普通运营员可执行。
+- `POST /api/ops/grant-batches/{id}/revoke/`：按批次撤销；仅超级管理员，JSON字段`reason`必填。
+- `GET /api/ops/grant-batches/`、`GET /api/ops/grant-batches/{id}/`：批次历史和行级结果。
 
 **退出条件**
 
 - 重复批次不会重复授权。
 - 手机和邮箱命中不同账号时转人工。
 - 批次撤销不影响网站购买或其他来源授权。
+- 在测试环境完成浏览器验收、真实MySQL迁移和权限回归。
 
 ### 阶段G：企业获客与运营后台
 
@@ -233,11 +242,19 @@
 
 **运营能力**
 
-- 课程、学员、授权、订单和线索查询。
+- **首期已实现（本地分支，待部署验收）**：独立Next.js入口`/ops`，后端按`is_staff`保护；批量开课、批次历史/详情，以及课程、学员、授权查询。
+- `/ops`继承全站深浅色和中英文偏好；非工作人员只能看到无权限状态，前端不暴露Django Admin入口。
+- 超级管理员（`is_superuser`）能撤销批次；普通运营员仅可预览、执行和查询。撤销页要求原因并使用二次确认。
+- 后续拓展：订单和线索查询。
 - 退款审核与原路退款。
 - 简化发票。
 - 超级管理员和普通运营员权限。
 - 高风险操作审计。
+
+**不在本期实现**
+
+- 课程编辑、上架、视频上传、支付/退款、线索、发票、企业组织、部门、席位和企业管理员。
+- 短信/邮件实际发送、失败重试、单个学员撤销和按行重试；这些能力需要通知与审计模块一并落地。
 
 **退出条件**
 
@@ -345,7 +362,7 @@
 | 删除与保留 | 订单、支付、退款、授权、导入、线索跟进与审计不做普通硬删除；采用状态撤销、失效或脱敏。用户注销另行走受控匿名化流程 |
 | 敏感数据 | 手机号、邮箱、企业联系人和回调原文按最小权限访问、页面脱敏、日志不完整输出；密钥、验证码明文、支付签名和永久视频地址不得入库 |
 
-### 8.3 已实现表（截至阶段E学习中心基础）
+### 8.3 已实现表（截至阶段F与阶段G首期）
 
 下表以当前Django model为准。未特别说明的 `id` 均为主键。
 
@@ -378,13 +395,22 @@
 |---|---|---|
 | `commerce_order`（`Order`） | `order_no`、`user_id`、`course_id`、`order_type`、`currency`、`amount_fen`、`status`、`idempotency_key`、`expires_at`、`paid_at`、`closed_at`、`created_at`、`updated_at` | `order_no`、`idempotency_key` 唯一；索引：`(user_id, status, created_at)`、`(course_id, status)`；检查约束禁止负金额，并确保`free`订单金额为0。当前仅启用免费领取：已验证用户领取已发布免费课程时创建`free`、0元、`paid`状态订单，并在同一事务中创建免费来源授权。付费订单、支付尝试、回调和退款尚未实现。 |
 
-#### 8.3.5 学习进度
+#### 8.3.5 批量开课与运营首期（阶段F/G）
+
+| 表（Model） | 字段 | 约束、索引与用途 |
+|---|---|---|
+| `grant_batches_grantbatch`（`GrantBatch`） | `batch_no`、`name`、`status`、`idempotency_key`、`source_filename`、`source_digest`、`valid_from`、`valid_until`、`claim_window_seconds`、`total_rows`、`valid_rows`、`invalid_rows`、`conflict_rows`、`duplicate_rows`、`granted_count`、`pending_claim_count`、`created_by_id`、`executed_by_id`、`executed_at`、`revoked_by_id`、`revoked_at`、`revoke_reason`、`created_at`、`updated_at` | `batch_no`、`idempotency_key`唯一；索引：`(status, created_at)`。状态为`previewed`、`executing`、`completed`、`partially_failed`、`revoked`。只保存文件名和SHA-256摘要，不保存原始Excel二进制或外部文件引用。 |
+| `grant_batches_grantbatchcourse`（`GrantBatchCourse`） | `batch_id`、`course_id`、`created_at` | 唯一：`(batch_id, course_id)`；表达整批统一的课程集合。 |
+| `grant_batches_grantbatchrow`（`GrantBatchRow`） | `batch_id`、`row_number`、`display_name`、`phone_normalized`、`email_normalized`、`matched_user_id`、`status`、`error_code`、`error_message`、`notification_status`、`created_at`、`updated_at` | 唯一：`(batch_id, row_number)`；索引：`(batch_id, status)`。状态为`ready`、`invalid`、`conflict`、`duplicate`、`granted`、`pending_claim`、`failed`、`revoked`。`notification_status`当前只使用`not_required`与`pending`，不会代表实际已发送。 |
+| `grant_batches_grantbatchgrant`（`GrantBatchGrant`） | `batch_row_id`、`course_id`、`identity_type`、`course_grant_id`、`created_at` | 唯一：`(batch_row_id, course_id, identity_type)`。`identity_type`保留了同一未注册行同时填写手机和邮箱时产生两条待认领授权的可追溯关系。批次撤销以这些关联为唯一目标集。 |
+
+#### 8.3.6 学习进度
 
 | 表（Model） | 字段 | 约束、索引与用途 |
 |---|---|---|
 | `learning_lessonprogress`（`LessonProgress`） | `user_id`、`lesson_id`、`watched_seconds`、`last_position_seconds`、`watched_ranges`、`completion_ratio`、`completed_at`、`updated_at` | 唯一约束：`(user_id, lesson_id)`。`watched_ranges`保存服务端合并后的非重叠`[start,end)`秒区间；仅以去重覆盖率达到90%标记完成，`last_position_seconds`用于断点续播。 |
 
-#### 8.3.6 视频资产、字幕与个人实践（阶段E）
+#### 8.3.7 视频资产、字幕与个人实践（阶段E）
 
 | 表（Model） | 字段 | 约束、索引与用途 |
 |---|---|---|
@@ -393,7 +419,7 @@
 | `learning_practiceplan`（`PracticePlan`） | `user_id`、`lesson_id`、`goal`、`created_at`、`updated_at` | 唯一：`(user_id, lesson_id)`；`goal`最多200个纯文本字符，不支持富文本、附件、共享或教师批改。 |
 | `learning_practiceitem`（`PracticeItem`） | `practice_plan_id`、`content`、`sort_order`、`completed_at`、`created_at`、`updated_at` | 唯一：`(practice_plan_id, sort_order)`；`content`最多280个字符，每份清单最多20项，仅对创建者可见。 |
 
-当前已实现的关系如下：用户可拥有多个身份、订单、授权、进度和实践计划；课程可拥有多个课时、订单和授权；课时可关联一项视频资产和多条字幕轨道；一个免费订单通过稳定幂等键对应一条免费来源授权；课时与用户组合只有一条进度记录和一份实践计划。订单与课程授权采用 `PROTECT`，防止交易与权益账本被级联删除。
+当前已实现的关系如下：用户可拥有多个身份、订单、授权、进度和实践计划；课程可拥有多个课时、订单和授权；课时可关联一项视频资产和多条字幕轨道；一个免费订单通过稳定幂等键对应一条免费来源授权；一个批次拥有统一课程集合和多条批次行，每条执行产生的授权均由`GrantBatchGrant`精确关联；课时与用户组合只有一条进度记录和一份实践计划。订单、课程授权和批量开课证据采用 `PROTECT`，防止交易与权益账本被级联删除。
 
 ### 8.4 待实现表（目标结构与分阶段落位）
 
@@ -421,18 +447,9 @@
 
 订单支付成功与创建 `CourseGrant(source_type=website)` 必须在同一事务或可恢复的持久补偿链路中完成；前端跳转到“支付成功”页面不能直接改变订单、支付或授权状态。
 
-#### 8.4.3 线下存量学员批量开课（阶段F）
+#### 8.4.3 批量开课的后续增强（阶段F后续）
 
-运营人员一次选择一门或多门课程，整批学员获得相同课程集合；导入模板不支持对每行指定不同课程。
-
-| 表 | 关键字段 | 关键约束与说明 |
-|---|---|---|
-| `grant_batches_grantbatch` | `batch_no`、`name`、`status`、`idempotency_key`、`source_file_ref`、`valid_from`、`valid_until`、`created_by_id`、`executed_at`、`revoked_at`、`revoke_reason`、`created_at` | `batch_no`、`idempotency_key` 唯一；状态为 `draft`、`previewed`、`executing`、`completed`、`partially_failed`、`revoked`。文件只存受控引用及哈希，不在数据库存放原始表格二进制。 |
-| `grant_batches_grantbatchcourse` | `batch_id`、`course_id`、`created_at` | 唯一：`(batch_id, course_id)`；表达本批所有学员共同开通的课程集合。 |
-| `grant_batches_grantbatchrow` | `batch_id`、`row_number`、`display_name`、`phone_normalized`、`email_normalized`、`matched_user_id`、`pending_identity_id`、`status`、`error_code`、`error_message`、`created_at` | 唯一：`(batch_id, row_number)`；索引：`(batch_id, status)`。导入时手机号与邮箱命中不同用户必须标记冲突，不自动合并。 |
-| `grant_batches_grantbatchgrant` | `batch_row_id`、`course_id`、`course_grant_id`、`status`、`error_code`、`created_at` | 唯一：`(batch_row_id, course_id)`；保存每位学员、每门课程的结果，并关联真正的课程授权。按批次撤销只撤销这些行所关联且仍有效的批量来源授权，不影响网站购买、免费领取或管理员赠送。 |
-
-对已注册用户，批量任务创建有效的 `CourseGrant`；对未注册用户，先创建 `PendingIdentity` 与待认领 `CourseGrant`。所有批量来源授权的 `source_reference` 使用批次、行和课程组成的稳定值，作为额外幂等与审计线索。
+批量开课的首期实体和完整字段已在8.3.5落地。后续只在不改变现有授权账本语义的前提下补充：按行失败重试、失败原因分类、通知投递事实、操作审计和受控导出。不得恢复“在Excel每一行指定不同课程”的模式；运营人员始终在导入前选择整批统一课程集合。
 
 #### 8.4.4 企业获客、发票、设备与运营支撑（阶段G至H）
 

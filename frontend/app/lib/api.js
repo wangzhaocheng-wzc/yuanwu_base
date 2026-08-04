@@ -17,9 +17,10 @@ function firstError(payload) {
   return "请求未完成，请检查输入后重试。";
 }
 
-export async function apiFetch(path, { token, ...options } = {}) {
+export async function apiFetch(path, { token, responseType = "json", ...options } = {}) {
   const headers = new Headers(options.headers || {});
-  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (options.body && !isFormData && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (typeof document !== "undefined" && !headers.has("Accept-Language")) {
     headers.set("Accept-Language", document.documentElement.lang || "zh-CN");
@@ -32,7 +33,9 @@ export async function apiFetch(path, { token, ...options } = {}) {
     throw new ApiError("无法连接课程服务，请确认后端已启动。", 0, null);
   }
 
-  const payload = await result.json().catch(() => null);
+  const payload = responseType === "blob"
+    ? await result.blob().catch(() => null)
+    : await result.json().catch(() => null);
   if (!result.ok) throw new ApiError(firstError(payload), result.status, payload);
   return payload;
 }
