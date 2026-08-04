@@ -10,6 +10,13 @@ from rest_framework import permissions, response, status, views
 from apps.accounts.models import User
 from apps.catalog.models import Course
 from apps.entitlements.models import CourseGrant
+from apps.entitlements.services import (
+    EffectiveManualGrantExists,
+    ManualGrantConfirmationRequired,
+    ManualGrantValidationError,
+    grant_manual_course_access,
+    revoke_manual_course_grant,
+)
 
 from .models import GrantBatch
 from .services import (
@@ -17,6 +24,7 @@ from .services import (
     batch_summary,
     create_preview_batch,
     execute_preview_batch,
+    parse_course_ids,
     parse_valid_until,
     revoke_batch,
 )
@@ -71,6 +79,28 @@ def _batch_payload(batch, *, include_rows=False):
             for row in batch.rows.all()
         ]
     return payload
+
+
+def _manual_grant_payload(grant):
+    return {
+        "id": grant.id,
+        "course": {"id": grant.course_id, "title": grant.course.title},
+        "owner": (
+            {"type": "user", "value": grant.user.email}
+            if grant.user_id
+            else {
+                "type": grant.pending_identity.identity_type,
+                "value": grant.pending_identity.normalized_value,
+            }
+        ),
+        "status": grant.status,
+        "source_type": grant.source_type,
+        "source_reference": grant.source_reference,
+        "valid_until": grant.valid_until,
+        "created_at": grant.created_at,
+        "revoked_at": grant.revoked_at,
+        "revoked_reason": grant.revoked_reason,
+    }
 
 
 class GrantBatchPreviewView(views.APIView):
@@ -268,10 +298,86 @@ class GrantBatchExecuteView(views.APIView):
 
 
 class IsSuperuser(permissions.BasePermission):
-    message = "仅超级管理员可以撤销批次。"
+    message = "仅超级管理员可以执行此操作。"
 
     def has_permission(self, request, view):
         return bool(request.user and request.user.is_authenticated and request.user.is_superuser)
+
+
+class ManualGrantListCreateView(views.APIView):
+    def get_permissions(self):
+        permission_class = IsSuperuser if self.request.method == "POST" else IsOperationsStaff
+        return [permission_class()]
+
+    def get(self, request):
+        grants = CourseGrant.objects.filter(source_type=CourseGrant.Source.ADMIN).select_related(
+            "course", "user", "pending_identity"
+        ).order_by("-created_at", "-id")
+        query = request.query_params.get("q", "").strip()
+        if query:
+            grants = grants.filter(
+                Q(user__email__icontains=query)
+                | Q(user__phone__icontains=query)
+                | Q(pending_identity__normalized_value__icontains=query)
+                | Q(course__title__icontains=query)
+                | Q(source_reference__icontains=query)
+            )
+        return response.Response([_manual_grant_payload(grant) for grant in grants[:100]])
+
+    def post(self, request):
+        try:
+            course_ids = parse_course_ids(request.data.get("course_ids"))
+            courses = list(Course.objects.filter(id__in=course_ids, is_published=True).order_by("id"))
+            if len(courses) != len(course_ids):
+                raise BatchValidationError("只能选择存在且已发布的课程。")
+            courses_by_id = {course.id: course for course in courses}
+            ordered_courses = [courses_by_id[course_id] for course_id in course_ids]
+            grants, result = grant_manual_course_access(
+                courses=ordered_courses,
+                identity_type=request.data.get("identity_type", ""),
+                identity_value=request.data.get("identity_value", ""),
+                operation_id=request.data.get("operation_id", ""),
+                operator=request.user,
+                valid_until=parse_valid_until(request.data.get("valid_until")),
+                confirm_existing_access=request.data.get("confirm_existing_access") is True,
+            )
+        except ManualGrantConfirmationRequired as error:
+            return response.Response(
+                {
+                    "detail": str(error),
+                    "code": "EXISTING_ACCESS_CONFIRMATION_REQUIRED",
+                    "existing_access": error.existing_access,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        except EffectiveManualGrantExists as error:
+            return response.Response(
+                {"detail": str(error), "code": "EFFECTIVE_MANUAL_GRANT_EXISTS"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except (BatchValidationError, ManualGrantValidationError) as error:
+            return response.Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        return response.Response(
+            {"grants": [_manual_grant_payload(grant) for grant in grants], "result": result},
+            status=status.HTTP_201_CREATED if sum(result.values()) else status.HTTP_200_OK,
+        )
+
+
+class ManualGrantRevokeView(views.APIView):
+    permission_classes = [IsSuperuser]
+
+    def post(self, request, grant_id):
+        try:
+            grant, revoked = revoke_manual_course_grant(
+                grant_id=grant_id,
+                reason=request.data.get("reason", ""),
+                operator=request.user,
+            )
+        except CourseGrant.DoesNotExist:
+            return response.Response({"detail": "授权记录不存在。"}, status=status.HTTP_404_NOT_FOUND)
+        except ManualGrantValidationError as error:
+            return response.Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        return response.Response({"id": grant.id, "status": grant.status, "revoked": revoked})
 
 
 class GrantBatchRevokeView(views.APIView):

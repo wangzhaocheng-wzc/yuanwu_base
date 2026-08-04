@@ -4,6 +4,7 @@ from .views import GrantBatchExecuteView, GrantBatchPreviewView, GrantBatchRevok
 from .views import GrantBatchDetailView, GrantBatchListView
 from .views import OperationsCourseListView, OperationsGrantListView, OperationsLearnerListView
 from .views import GrantBatchTemplateView
+from .views import ManualGrantListCreateView, ManualGrantRevokeView
 
 
 urlpatterns = [
@@ -25,4 +26,8 @@ urlpatterns = [
     path("ops/learners", OperationsLearnerListView.as_view()),
     path("ops/grants/", OperationsGrantListView.as_view(), name="ops-grant-list"),
     path("ops/grants", OperationsGrantListView.as_view()),
+    path("ops/manual-grants/", ManualGrantListCreateView.as_view(), name="ops-manual-grant-list-create"),
+    path("ops/manual-grants", ManualGrantListCreateView.as_view()),
+    path("ops/manual-grants/<int:grant_id>/revoke/", ManualGrantRevokeView.as_view(), name="ops-manual-grant-revoke"),
+    path("ops/manual-grants/<int:grant_id>/revoke", ManualGrantRevokeView.as_view()),
 ]

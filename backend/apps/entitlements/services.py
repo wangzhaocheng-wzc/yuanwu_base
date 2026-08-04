@@ -1,11 +1,28 @@
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.models import AccountIdentity, normalize_identity_value
 
 from .models import CourseGrant, PendingIdentity
+
+
+class ManualGrantValidationError(ValueError):
+    """An input or state error that an operations user can safely see."""
+
+
+class ManualGrantConfirmationRequired(ManualGrantValidationError):
+    def __init__(self, existing_access):
+        super().__init__("所选课程已有其他有效授权，请确认后继续。")
+        self.existing_access = existing_access
+
+
+class EffectiveManualGrantExists(ManualGrantValidationError):
+    def __init__(self, course_titles):
+        super().__init__(f"以下课程已有有效的管理员授权，请先撤销后重新授权：{'、'.join(course_titles)}。")
+        self.course_titles = course_titles
 
 
 def _ensure_idempotent_match(
@@ -147,6 +164,205 @@ def grant_course_access(
             claim_window_seconds=claim_window_seconds,
         )
         return existing, False
+
+
+def _validated_manual_identity(*, identity_type, identity_value):
+    if identity_type not in PendingIdentity.Type.values:
+        raise ManualGrantValidationError("不支持的身份类型。")
+    normalized_value = normalize_identity_value(identity_type, identity_value)
+    if identity_type == PendingIdentity.Type.EMAIL and "@" not in normalized_value:
+        raise ManualGrantValidationError("请输入有效邮箱。")
+    if identity_type == PendingIdentity.Type.PHONE and not (
+        normalized_value.startswith("+86") and len(normalized_value) == 14
+    ):
+        raise ManualGrantValidationError("请输入有效的中国大陆手机号。")
+    return normalized_value
+
+
+def _manual_source_reference(*, operator, operation_id):
+    if not isinstance(operation_id, str):
+        raise ManualGrantValidationError("操作编号格式不正确。")
+    operation_id = (operation_id or "").strip()
+    if not operation_id or len(operation_id) > 80:
+        raise ManualGrantValidationError("操作编号不能为空且不能超过80个字符。")
+    return f"manual:{operator.id}:{operation_id}"
+
+
+def _manual_idempotency_key(*, operation_id, course_id):
+    return f"manual:{operation_id}:course:{course_id}"
+
+
+def _verified_identity_for_manual_grant(*, identity_type, normalized_value, lock=False):
+    identities = AccountIdentity.objects.filter(
+        identity_type=identity_type,
+        normalized_value=normalized_value,
+        verified_at__isnull=False,
+    ).select_related("user")
+    if lock:
+        identities = identities.select_for_update()
+    return identities.first()
+
+
+def _manual_grant_owner_filter(*, identity_type, normalized_value, verified_identity, now):
+    if verified_identity:
+        return Q(user_id=verified_identity.user_id)
+    return (
+        Q(
+            pending_identity__identity_type=identity_type,
+            pending_identity__normalized_value=normalized_value,
+            pending_identity__claimed_at__isnull=True,
+            pending_identity__expires_at__gt=now,
+        )
+        & Q(status=CourseGrant.Status.PENDING)
+        & (Q(valid_until__isnull=True) | Q(valid_until__gt=now))
+    )
+
+
+def manual_existing_effective_access(*, identity_type, identity_value, courses):
+    """Return non-admin access that requires a deliberate operations acknowledgement."""
+    normalized_value = _validated_manual_identity(
+        identity_type=identity_type,
+        identity_value=identity_value,
+    )
+    verified_identity = _verified_identity_for_manual_grant(
+        identity_type=identity_type,
+        normalized_value=normalized_value,
+    )
+    if not verified_identity:
+        return []
+
+    now = timezone.now()
+    grants = CourseGrant.objects.effective(at=now).filter(
+        user_id=verified_identity.user_id,
+        course__in=courses,
+    ).exclude(source_type=CourseGrant.Source.ADMIN).values_list("course_id", "source_type")
+    sources_by_course = {}
+    for course_id, source_type in grants:
+        sources_by_course.setdefault(course_id, set()).add(source_type)
+    return [
+        {
+            "course": {"id": course.id, "title": course.title},
+            "source_types": sorted(sources_by_course.get(course.id, set())),
+        }
+        for course in courses
+        if course.id in sources_by_course
+    ]
+
+
+@transaction.atomic
+def grant_manual_course_access(
+    *,
+    courses,
+    identity_type,
+    identity_value,
+    operation_id,
+    operator,
+    valid_until=None,
+    confirm_existing_access=False,
+):
+    """Create a source-specific administrator grant for each selected course.
+
+    The operation identifier is stable across a browser's acknowledgement step,
+    so a repeated submission returns the original grant instead of duplicating it.
+    """
+    if not courses:
+        raise ManualGrantValidationError("请至少选择一门已发布课程。")
+    if not operator or not operator.is_superuser:
+        raise ManualGrantValidationError("仅超级管理员可以创建单个授权。")
+
+    normalized_value = _validated_manual_identity(
+        identity_type=identity_type,
+        identity_value=identity_value,
+    )
+    source_reference = _manual_source_reference(operator=operator, operation_id=operation_id)
+    now = timezone.now()
+    verified_identity = _verified_identity_for_manual_grant(
+        identity_type=identity_type,
+        normalized_value=normalized_value,
+        lock=True,
+    )
+    operation_grants = list(
+        CourseGrant.objects.select_for_update().filter(
+            source_type=CourseGrant.Source.ADMIN,
+            source_reference=source_reference,
+        )
+    )
+    selected_course_ids = {course.id for course in courses}
+    if operation_grants:
+        if {grant.course_id for grant in operation_grants} != selected_course_ids:
+            raise ManualGrantValidationError("操作编号已被其他授权请求使用。")
+        grants = []
+        for course in courses:
+            grant, _ = grant_course_access(
+                course=course,
+                identity_type=identity_type,
+                identity_value=normalized_value,
+                source_type=CourseGrant.Source.ADMIN,
+                source_reference=source_reference,
+                idempotency_key=_manual_idempotency_key(operation_id=operation_id, course_id=course.id),
+                valid_until=valid_until,
+                operator=operator,
+            )
+            grants.append(grant)
+        return grants, {"granted": 0, "pending_claim": 0}
+
+    owner_filter = _manual_grant_owner_filter(
+        identity_type=identity_type,
+        normalized_value=normalized_value,
+        verified_identity=verified_identity,
+        now=now,
+    )
+    existing_manual_courses = CourseGrant.objects.select_for_update().filter(
+        owner_filter,
+        course__in=courses,
+        source_type=CourseGrant.Source.ADMIN,
+    )
+    if verified_identity:
+        existing_manual_courses = existing_manual_courses.filter(
+            status=CourseGrant.Status.ACTIVE,
+            valid_from__lte=now,
+        ).filter(Q(valid_until__isnull=True) | Q(valid_until__gt=now))
+    existing_manual_titles = list(
+        existing_manual_courses.select_related("course").values_list("course__title", flat=True)
+    )
+    if existing_manual_titles:
+        raise EffectiveManualGrantExists(existing_manual_titles)
+
+    existing_access = manual_existing_effective_access(
+        identity_type=identity_type,
+        identity_value=normalized_value,
+        courses=courses,
+    )
+    if existing_access and not confirm_existing_access:
+        raise ManualGrantConfirmationRequired(existing_access)
+
+    grants = []
+    result = {"granted": 0, "pending_claim": 0}
+    for course in courses:
+        grant, created = grant_course_access(
+            course=course,
+            identity_type=identity_type,
+            identity_value=normalized_value,
+            source_type=CourseGrant.Source.ADMIN,
+            source_reference=source_reference,
+            idempotency_key=_manual_idempotency_key(operation_id=operation_id, course_id=course.id),
+            valid_until=valid_until,
+            operator=operator,
+        )
+        grants.append(grant)
+        if created:
+            result["granted" if grant.status == CourseGrant.Status.ACTIVE else "pending_claim"] += 1
+    return grants, result
+
+
+@transaction.atomic
+def revoke_manual_course_grant(*, grant_id, reason, operator):
+    if not operator or not operator.is_superuser:
+        raise ManualGrantValidationError("仅超级管理员可以撤销单个授权。")
+    grant = CourseGrant.objects.select_for_update().get(pk=grant_id)
+    if grant.source_type != CourseGrant.Source.ADMIN:
+        raise ManualGrantValidationError("只能撤销管理员来源的单个授权。")
+    return revoke_course_grant(grant_id=grant.id, reason=reason, operator=operator)
 
 
 @transaction.atomic

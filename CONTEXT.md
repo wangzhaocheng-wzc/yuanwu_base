@@ -14,3 +14,9 @@
 - **Execution**: The explicit operator action that creates the batch's course grants from validated rows.
 - **Batch Revocation**: The super-administrator action that revokes only course grants created by one batch; it never revokes grants from other sources.
 - **Identity Conflict**: A row whose verified phone and verified email belong to different users. It requires human resolution and creates no course grant.
+
+## Manual operations grants
+
+- **Manual Grant**: A super-administrator-created, source-specific course grant for exactly one phone or email identity and one or more published courses. It is permanent unless the operator sets one shared expiration date.
+- **Existing Access Confirmation**: The explicit super-administrator acknowledgement required before a Manual Grant is added to a registered learner who already has effective website, free-claim, or batch access to a selected course.
+- **Manual Grant Revocation**: The super-administrator action that revokes one exact administrator-source Course Grant with a required reason. It never revokes access from any other source.

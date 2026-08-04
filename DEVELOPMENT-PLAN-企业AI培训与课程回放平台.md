@@ -245,7 +245,17 @@
 - **首期已实现（本地分支，待部署验收）**：独立Next.js入口`/ops`，后端按`is_staff`保护；批量开课、批次历史/详情，以及课程、学员、授权查询。
 - `/ops`继承全站深浅色和中英文偏好；非工作人员只能看到无权限状态，前端不暴露Django Admin入口。
 - 超级管理员（`is_superuser`）能撤销批次；普通运营员仅可预览、执行和查询。撤销页要求原因并使用二次确认。
+- **单个授权已实现（本地分支，待部署验收）**：`/ops`新增独立“单个授权”页签。超级管理员一次填写且只能填写一个邮箱或手机号，并选择一门或多门已发布课程；默认永久有效，也可为全部课程设置同一到期日。已验证身份直接创建`admin`来源授权，未注册身份创建180天待认领授权。
+- 单个授权沿用既有`CourseGrant`与`PendingIdentity`，不新增数据库表或迁移。浏览器为每次提交生成稳定`operation_id`；在“已有访问权限”确认前后复用该值，重复请求只返回原授权，不重复创建。
+- 若已验证学员对所选课程已有网站购买、免费领取或批量开课的有效权限，服务端返回来源明细并拒绝写入，直至超级管理员明确确认；若存在有效或可认领的`admin`来源授权，则必须先精确撤销后才能重新创建。
+- 单条管理员授权的撤销仅限超级管理员、必须填写原因、不弹出浏览器二次确认；只撤销对应`CourseGrant(source_type=admin)`，不会影响其他来源。普通运营员仍可查询单个授权记录，但不能创建或撤销。
 - 后续拓展：订单和线索查询。
+
+**单个授权接口契约**
+
+- `GET /api/ops/manual-grants/?q=`：运营人员查询最多100条管理员来源授权；支持身份、课程和操作凭证模糊筛选。
+- `POST /api/ops/manual-grants/`：仅超级管理员创建。JSON字段为`identity_type`（`email`或`phone`）、`identity_value`、`course_ids`（不重复的已发布课程ID数组）、`operation_id`、可选`valid_until`、`confirm_existing_access`。若需要确认，返回`409`和`EXISTING_ACCESS_CONFIRMATION_REQUIRED`及来源明细；若已有有效管理员授权，返回`409`和`EFFECTIVE_MANUAL_GRANT_EXISTS`。
+- `POST /api/ops/manual-grants/{grant_id}/revoke/`：仅超级管理员撤销指定管理员来源授权；字段为必填`reason`。非管理员来源记录不得通过此接口撤销。
 - 退款审核与原路退款。
 - 简化发票。
 - 超级管理员和普通运营员权限。
@@ -387,7 +397,7 @@
 | 表（Model） | 字段 | 约束、索引与用途 |
 |---|---|---|
 | `entitlements_pendingidentity`（`PendingIdentity`） | `identity_type`（`email`/`phone`）、`normalized_value`、`expires_at`、`claimed_by_id`、`claimed_at`、`created_at` | 索引：`(identity_type, normalized_value, claimed_at)`。供未注册的线下学员在完成相同身份验证后认领；当前业务默认认领窗口为180天。 |
-| `entitlements_coursegrant`（`CourseGrant`） | `user_id`、`course_id`、`pending_identity_id`、`source_type`（`website`/`free`/`live_batch`/`admin`）、`source_reference`、`idempotency_key`、`claim_window_seconds`、`status`、`valid_from`、`valid_until`、`claimed_at`、`revoked_at`、`revoked_reason`、`operator_id`、`created_at` | `idempotency_key` 唯一；索引：`(user_id, course_id, status)`、`(pending_identity_id, status)`；检查约束确保授权恰好关联一个持有者：有效授权必须关联用户，待认领授权必须关联待认领身份。一个用户拥有课程的条件是至少一条未撤销、未过期的有效授权。 |
+| `entitlements_coursegrant`（`CourseGrant`） | `user_id`、`course_id`、`pending_identity_id`、`source_type`（`website`/`free`/`live_batch`/`admin`）、`source_reference`、`idempotency_key`、`claim_window_seconds`、`status`、`valid_from`、`valid_until`、`claimed_at`、`revoked_at`、`revoked_reason`、`operator_id`、`created_at` | `idempotency_key` 唯一；索引：`(user_id, course_id, status)`、`(pending_identity_id, status)`；检查约束确保授权恰好关联一个持有者：有效授权必须关联用户，待认领授权必须关联待认领身份。一个用户拥有课程的条件是至少一条未撤销、未过期的有效授权。单个授权复用`admin`来源，`source_reference`保存操作者与稳定操作编号；每个身份—课程只能同时存在一条有效（或仍可认领）的管理员授权，必须精确撤销后才允许重新创建。 |
 
 #### 8.3.4 免费领取订单
 
@@ -419,7 +429,7 @@
 | `learning_practiceplan`（`PracticePlan`） | `user_id`、`lesson_id`、`goal`、`created_at`、`updated_at` | 唯一：`(user_id, lesson_id)`；`goal`最多200个纯文本字符，不支持富文本、附件、共享或教师批改。 |
 | `learning_practiceitem`（`PracticeItem`） | `practice_plan_id`、`content`、`sort_order`、`completed_at`、`created_at`、`updated_at` | 唯一：`(practice_plan_id, sort_order)`；`content`最多280个字符，每份清单最多20项，仅对创建者可见。 |
 
-当前已实现的关系如下：用户可拥有多个身份、订单、授权、进度和实践计划；课程可拥有多个课时、订单和授权；课时可关联一项视频资产和多条字幕轨道；一个免费订单通过稳定幂等键对应一条免费来源授权；一个批次拥有统一课程集合和多条批次行，每条执行产生的授权均由`GrantBatchGrant`精确关联；课时与用户组合只有一条进度记录和一份实践计划。订单、课程授权和批量开课证据采用 `PROTECT`，防止交易与权益账本被级联删除。
+当前已实现的关系如下：用户可拥有多个身份、订单、授权、进度和实践计划；课程可拥有多个课时、订单和授权；课时可关联一项视频资产和多条字幕轨道；一个免费订单通过稳定幂等键对应一条免费来源授权；一个批次拥有统一课程集合和多条批次行，每条执行产生的授权均由`GrantBatchGrant`精确关联；一个单个授权操作可为同一身份创建多条独立的`admin`来源`CourseGrant`；课时与用户组合只有一条进度记录和一份实践计划。订单、课程授权和批量开课证据采用 `PROTECT`，防止交易与权益账本被级联删除。
 
 ### 8.4 待实现表（目标结构与分阶段落位）
 
@@ -467,7 +477,7 @@
 
 1. `User → AccountIdentity` 为一对多；`(identity_type, normalized_value)` 在全局唯一，身份冲突必须转人工，不自动合并用户。
 2. `Course → Lesson` 为一对多；同一课程内课时序号唯一。第一版可直接以课程—课时组织，增加章节后由 `Chapter` 承接目录层级。
-3. `User/ PendingIdentity → CourseGrant ← Course` 是权益事实核心。一条授权只关联用户或待认领身份之一，且各来源独立存在；撤销只能作用于指定来源记录。
+3. `User/ PendingIdentity → CourseGrant ← Course` 是权益事实核心。一条授权只关联用户或待认领身份之一，且各来源独立存在；撤销只能作用于指定来源记录。单个授权在创建前需确认现有非管理员有效来源，并禁止同一身份—课程存在两条有效或可认领的管理员来源授权。
 4. `Order → PaymentAttempt → PaymentEvent` 记录交易事实；支付回调由`(channel, event_id)`去重，订单状态只能在验签、金额和商户校验全部通过后变化。
 5. `Order → Refund` 记录客服申请、管理员审核和渠道结果；退款成功后按来源精确撤权，若仍存在其他有效授权，课程访问继续有效。
 6. `GrantBatch → GrantBatchRow → GrantBatchGrant → CourseGrant` 支持预览、局部失败重试和按批次撤销；同一导入文件重复提交由批次幂等键拦截。
@@ -477,7 +487,7 @@
 ### 8.6 索引、迁移与验收要求
 
 - 所有外键字段默认建立索引；查询量高的列表按实际筛选条件补充组合索引，禁止仅凭猜测建立大量冗余索引。
-- 支付回调、课程有效授权、待认领查找、订单列表、批次结果和线索待跟进列表是首批必须使用 `EXPLAIN` 复核的查询。
+- 支付回调、课程有效授权、待认领查找、订单列表、批次结果、单个授权记录和线索待跟进列表是首批必须使用 `EXPLAIN` 复核的查询。
 - 增加非空字段时先采用“可空/默认值 → 回填 → 约束收紧”的前向迁移；大表变更在备份副本验证后执行。
 - 每个新表至少覆盖：唯一约束、非法状态转换、并发幂等、权限边界和外键保护测试；支付、授权、批量撤销额外覆盖故障补偿。
 - 发布前必须在空MySQL 8数据库和含阶段C数据的升级数据库各执行一次全量迁移；验证迁移可读、初始化可重复、备份可恢复。
@@ -514,11 +524,11 @@
 
 ### 10.1 自动化测试
 
-- 模块测试：身份、支付、授权、批量开课、进度。
+- 模块测试：身份、支付、授权、批量开课、单个授权、进度。
 - 数据库集成测试：事务、唯一约束、并发和锁。
 - 适配器契约测试：外部SDK和回调格式。
 - 接口测试：权限、状态和错误码。
-- 端到端测试：注册、购买、播放、批量开课、退款和咨询。
+- 端到端测试：注册、购买、播放、批量开课、单个授权、退款和咨询。
 
 ### 10.2 手工测试
 
