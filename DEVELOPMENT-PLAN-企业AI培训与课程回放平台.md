@@ -148,7 +148,7 @@
 
 **交易**
 
-- 免费领取和0元订单。
+- 免费领取和0元订单。（已完成）
 - 付费订单。
 - 微信与支付宝支付适配器。
 - 服务端回调验签、金额校验和事件幂等。
@@ -313,7 +313,149 @@
 - 高风险迁移先备份并提供回滚或前向修复方案。
 - 不在迁移中依赖不可控的外部服务。
 
-### 8.2 数据初始化
+### 8.2 详细设计的适用范围与约定
+
+本节是第一版的数据库详细设计，作为后续Django migration、接口契约和验收的共同依据。表分为两种状态：
+
+- **已实现**：已经存在于当前代码库的Django model与迁移中，是阶段C的实际数据库结构。
+- **待实现**：已确认的目标结构，按阶段D至H创建；它们不是当前数据库中已经存在的表。
+
+除非表中另有说明，采用以下统一约定：
+
+| 项目 | 设计 |
+|---|---|
+| 主键 | `BIGINT` 自增主键（Django `BigAutoField`） |
+| 外键 | 业务事实表优先 `PROTECT`，避免删除用户、课程或订单时丢失授权、交易和审计证据；身份验证等临时数据可 `CASCADE` |
+| 时间 | MySQL以UTC保存，接口按用户时区展示；业务时间字段使用 `DATETIME`，所有重要事实保留创建时间 |
+| 金额 | 人民币金额统一使用整数分字段，如 `amount_fen`；不使用浮点数 |
+| 状态 | 使用受控枚举值；重要状态只允许由领域服务转换，不允许前端直接写入 |
+| 身份匹配 | 邮箱去首尾空格并转小写；中国大陆手机号标准化为 `+86` 开头；匹配使用标准化值，展示使用用户资料值 |
+| 幂等 | 外部回调、支付发起、批量开课和授权写入均有唯一幂等键；数据库唯一约束与业务层幂等同时存在 |
+| 删除与保留 | 订单、支付、退款、授权、导入、线索跟进与审计不做普通硬删除；采用状态撤销、失效或脱敏。用户注销另行走受控匿名化流程 |
+| 敏感数据 | 手机号、邮箱、企业联系人和回调原文按最小权限访问、页面脱敏、日志不完整输出；密钥、验证码明文、支付签名和永久视频地址不得入库 |
+
+### 8.3 已实现表（截至免费领取功能）
+
+下表以当前Django model为准。未特别说明的 `id` 均为主键。
+
+#### 8.3.1 身份与验证
+
+| 表（Model） | 字段 | 约束、索引与用途 |
+|---|---|---|
+| `accounts_user`（`User`） | `username`、`password`、`email`、`display_name`、`phone`、`is_active`、`is_staff`、`is_superuser`、`last_login`、`date_joined` | `email` 唯一；`phone` 唯一但允许空；`display_name` 最大30字符。邮箱是当前正式登录标识，`username` 保留为Django内部兼容字段，不能作为对外昵称。 |
+| `accounts_accountidentity`（`AccountIdentity`） | `user_id`、`identity_type`（`email`/`phone`/`google`）、`normalized_value`、`verified_at`、`is_primary`、`created_at` | 唯一约束：`(identity_type, normalized_value)`；一个用户可绑定多个已验证身份。 |
+| `accounts_identityverificationchallenge`（`IdentityVerificationChallenge`） | `user_id`、`identity_type`、`normalized_value`、`code_hash`、`expires_at`、`attempts`、`used_at`、`created_at` | 验证码仅存哈希；到期或已使用后不得再次通过。其关联用户删除时可级联删除。 |
+
+#### 8.3.2 课程目录
+
+| 表（Model） | 字段 | 约束、索引与用途 |
+|---|---|---|
+| `catalog_course`（`Course`） | `title`、`slug`、`summary`、`price_fen`、`is_free`、`is_published`、`access_days`、`estimated_duration_minutes` | `slug` 唯一；`price_fen` 为分；`access_days` 为空表示永久有效，非空表示从授权生效日开始计算有效期。 |
+| `catalog_lesson`（`Lesson`） | `course_id`、`title`、`order`、`duration_seconds`、`is_preview`、`is_published`、`video_provider_id` | 唯一约束：`(course_id, order)`；默认按 `order` 排序。`video_provider_id` 只保存视频供应商资源标识，不保存可直接公开播放的地址。 |
+| `catalog_enrollment`（`Enrollment`，历史兼容） | `user_id`、`course_id`、`source`、`valid_until`、`revoked_at`、`batch_key`、`created_at` | 索引：`(user_id, course_id, revoked_at)`。该表仅为旧数据兼容保留；新授权的唯一事实源是 `entitlements_coursegrant`，不再以该表判断当前课程权益。 |
+
+#### 8.3.3 课程授权与待认领
+
+| 表（Model） | 字段 | 约束、索引与用途 |
+|---|---|---|
+| `entitlements_pendingidentity`（`PendingIdentity`） | `identity_type`（`email`/`phone`）、`normalized_value`、`expires_at`、`claimed_by_id`、`claimed_at`、`created_at` | 索引：`(identity_type, normalized_value, claimed_at)`。供未注册的线下学员在完成相同身份验证后认领；当前业务默认认领窗口为180天。 |
+| `entitlements_coursegrant`（`CourseGrant`） | `user_id`、`course_id`、`pending_identity_id`、`source_type`（`website`/`free`/`live_batch`/`admin`）、`source_reference`、`idempotency_key`、`claim_window_seconds`、`status`、`valid_from`、`valid_until`、`claimed_at`、`revoked_at`、`revoked_reason`、`operator_id`、`created_at` | `idempotency_key` 唯一；索引：`(user_id, course_id, status)`、`(pending_identity_id, status)`；检查约束确保授权恰好关联一个持有者：有效授权必须关联用户，待认领授权必须关联待认领身份。一个用户拥有课程的条件是至少一条未撤销、未过期的有效授权。 |
+
+#### 8.3.4 免费领取订单
+
+| 表（Model） | 字段 | 约束、索引与用途 |
+|---|---|---|
+| `commerce_order`（`Order`） | `order_no`、`user_id`、`course_id`、`order_type`、`currency`、`amount_fen`、`status`、`idempotency_key`、`expires_at`、`paid_at`、`closed_at`、`created_at`、`updated_at` | `order_no`、`idempotency_key` 唯一；索引：`(user_id, status, created_at)`、`(course_id, status)`；检查约束禁止负金额，并确保`free`订单金额为0。当前仅启用免费领取：已验证用户领取已发布免费课程时创建`free`、0元、`paid`状态订单，并在同一事务中创建免费来源授权。付费订单、支付尝试、回调和退款尚未实现。 |
+
+#### 8.3.5 学习进度
+
+| 表（Model） | 字段 | 约束、索引与用途 |
+|---|---|---|
+| `learning_lessonprogress`（`LessonProgress`） | `user_id`、`lesson_id`、`watched_seconds`、`completed_at`、`updated_at` | 唯一约束：`(user_id, lesson_id)`。当前为最小进度记录；阶段E会扩展断点位置与去重观看区间，不能仅凭累计秒数判断真实完成度。 |
+
+当前已实现的关系如下：用户可拥有多个身份、订单、授权和进度记录；课程可拥有多个课时、订单和授权；一个免费订单通过稳定幂等键对应一条免费来源授权；课时与用户组合只有一条进度记录。订单与课程授权采用 `PROTECT`，防止交易与权益账本被级联删除。
+
+### 8.4 待实现表（目标结构与分阶段落位）
+
+除已在8.3.4落地的 `commerce_order` 外，以下表尚未创建；实施时必须先提交对应migration与测试。表名是推荐的Django应用前缀命名；若实现时发生字段调整，须同步更新本节、架构文档和接口契约。
+
+#### 8.4.1 课程扩展与视频资产（阶段E）
+
+| 表 | 关键字段 | 关键约束与说明 |
+|---|---|---|
+| `catalog_category` | `name`、`slug`、`sort_order`、`status` | `slug` 唯一；第一版仅支持一级分类。 |
+| `catalog_chapter` | `course_id`、`title`、`sort_order`、`is_published` | 唯一：`(course_id, sort_order)`；用于把当前直接归属课程的课时扩展为章节目录。 |
+| `catalog_subtitle` | `lesson_id`、`language`、`format`（`srt`/`vtt`）、`asset_ref`、`status` | 唯一：`(lesson_id, language, format)`；仅存受控资源引用。 |
+| `catalog_videoasset` | `lesson_id`、`provider`、`provider_media_id`、`transcode_status`、`duration_seconds`、`published_at` | 唯一：`(provider, provider_media_id)`；腾讯云点播回调只更新转码与可用状态，不写入公开播放地址。 |
+
+#### 8.4.2 订单、支付与退款（阶段D）
+
+第一版是“一门课程一笔订单”，不建设购物车、多课程订单或优惠券拆分。免费领取也创建金额为0的订单，使购买、免费获取和后续授权拥有统一可追溯链路。
+
+当前已实现 `commerce_order` 的免费领取部分：已验证用户可直接领取已发布免费课程，重复领取返回原订单与授权，已撤销或过期的免费来源不自动恢复。真实付费订单、支付适配、支付回调、退款及对账均按用户决定留到最后阶段处理。
+
+| 表 | 关键字段 | 关键约束、索引与状态 |
+|---|---|---|
+| `commerce_order` | `order_no`、`user_id`、`course_id`、`order_type`（`paid`/`free`）、`currency`、`amount_fen`、`status`、`idempotency_key`、`expires_at`、`paid_at`、`closed_at`、`created_at`、`updated_at` | `order_no`、`idempotency_key` 唯一；索引：`(user_id, status, created_at)`、`(course_id, status)`；状态为 `created`、`pending_payment`、`paid`、`closed`、`cancelled`、`refund_pending`、`refunded`。免费订单须为`amount_fen=0`且直接进入`paid`，付费订单金额必须等于课程下单快照。 |
+| `commerce_paymentattempt` | `order_id`、`channel`（`wechat`/`alipay`）、`merchant_request_no`、`channel_trade_no`、`amount_fen`、`status`、`provider_payload_ref`、`created_at`、`updated_at` | `merchant_request_no` 唯一；`(channel, channel_trade_no)` 唯一（渠道流水号存在后）；索引：`(order_id, status)`。状态为 `created`、`pending`、`succeeded`、`failed`、`cancelled`。 |
+| `commerce_paymentevent` | `channel`、`event_id`、`event_type`、`payload_digest`、`received_at`、`processed_at`、`process_status`、`payment_attempt_id` | 唯一：`(channel, event_id)`；保存验签后处理结果，允许同一渠道回调安全重放。原始报文使用受控加密存储引用或脱敏摘要，不直接作为普通日志字段。 |
+| `commerce_refund` | `refund_no`、`order_id`、`payment_attempt_id`、`amount_fen`、`reason`、`status`、`channel_refund_no`、`requested_by_id`、`approved_by_id`、`requested_at`、`approved_at`、`succeeded_at`、`failed_reason` | `refund_no` 唯一；渠道退款单号在同一渠道内唯一；索引：`(order_id, status)`。状态为 `requested`、`approved`、`rejected`、`processing`、`succeeded`、`failed`。仅在渠道退款成功后撤销相应支付来源的 `CourseGrant`。 |
+
+订单支付成功与创建 `CourseGrant(source_type=website)` 必须在同一事务或可恢复的持久补偿链路中完成；前端跳转到“支付成功”页面不能直接改变订单、支付或授权状态。
+
+#### 8.4.3 观看进度与个人实践清单（阶段E）
+
+| 表 | 关键字段 | 关键约束与说明 |
+|---|---|---|
+| `learning_lessonprogress`（扩展现有表） | 增加 `last_position_seconds`、`watched_ranges`（JSON）、`completion_ratio` | 保持`(user_id, lesson_id)`唯一。`watched_ranges`保存已合并、不可重叠的`[start,end)`秒区间；服务端在行锁内合并区间，达到90%覆盖率才写入`completed_at`。 |
+| `learning_practiceplan` | `user_id`、`lesson_id`、`goal`、`created_at`、`updated_at` | 唯一：`(user_id, lesson_id)`；`goal`为纯文本短目标，不支持富文本、附件、共享或教师批改。 |
+| `learning_practiceitem` | `practice_plan_id`、`content`、`sort_order`、`completed_at`、`created_at`、`updated_at` | 唯一：`(practice_plan_id, sort_order)`；仅为个人待办清单。 |
+
+#### 8.4.4 线下存量学员批量开课（阶段F）
+
+运营人员一次选择一门或多门课程，整批学员获得相同课程集合；导入模板不支持对每行指定不同课程。
+
+| 表 | 关键字段 | 关键约束与说明 |
+|---|---|---|
+| `grant_batches_grantbatch` | `batch_no`、`name`、`status`、`idempotency_key`、`source_file_ref`、`valid_from`、`valid_until`、`created_by_id`、`executed_at`、`revoked_at`、`revoke_reason`、`created_at` | `batch_no`、`idempotency_key` 唯一；状态为 `draft`、`previewed`、`executing`、`completed`、`partially_failed`、`revoked`。文件只存受控引用及哈希，不在数据库存放原始表格二进制。 |
+| `grant_batches_grantbatchcourse` | `batch_id`、`course_id`、`created_at` | 唯一：`(batch_id, course_id)`；表达本批所有学员共同开通的课程集合。 |
+| `grant_batches_grantbatchrow` | `batch_id`、`row_number`、`display_name`、`phone_normalized`、`email_normalized`、`matched_user_id`、`pending_identity_id`、`status`、`error_code`、`error_message`、`created_at` | 唯一：`(batch_id, row_number)`；索引：`(batch_id, status)`。导入时手机号与邮箱命中不同用户必须标记冲突，不自动合并。 |
+| `grant_batches_grantbatchgrant` | `batch_row_id`、`course_id`、`course_grant_id`、`status`、`error_code`、`created_at` | 唯一：`(batch_row_id, course_id)`；保存每位学员、每门课程的结果，并关联真正的课程授权。按批次撤销只撤销这些行所关联且仍有效的批量来源授权，不影响网站购买、免费领取或管理员赠送。 |
+
+对已注册用户，批量任务创建有效的 `CourseGrant`；对未注册用户，先创建 `PendingIdentity` 与待认领 `CourseGrant`。所有批量来源授权的 `source_reference` 使用批次、行和课程组成的稳定值，作为额外幂等与审计线索。
+
+#### 8.4.5 企业获客、发票、设备与运营支撑（阶段G至H）
+
+| 表 | 关键字段 | 关键约束与说明 |
+|---|---|---|
+| `enterprise_leads_enterpriselead` | `company`、`contact_name`、`phone_normalized`、`email_normalized`、`role`、`team_size`、`scene`、`source`、`privacy_consent_at`、`status`、`owner_id`、`next_follow_up_at`、`created_at`、`updated_at` | 索引：`(status, owner_id, next_follow_up_at)`；状态为 `new`、`contacting`、`following_up`、`won`、`closed`。保留提交来源和隐私同意时间。 |
+| `enterprise_leads_leadfollowup` | `lead_id`、`note`、`next_follow_up_at`、`created_by_id`、`created_at` | 索引：`(lead_id, created_at)`；跟进记录追加式保存，不直接覆盖历史内容。 |
+| `invoices_invoicerequest` | `order_id`、`invoice_type`、`title`、`tax_no`、`email`、`status`、`requested_at`、`reviewed_by_id`、`issued_at`、`rejected_reason` | 一笔已支付订单第一版仅允许一条有效发票申请；状态为 `requested`、`approved`、`rejected`、`issued`、`sent`。 |
+| `identity_device` | `user_id`、`device_token_hash`、`device_label`、`last_seen_at`、`revoked_at`、`created_at` | 唯一：`(user_id, device_token_hash)`；索引：`(user_id, revoked_at, last_seen_at)`。每用户最多2台未撤销设备；用户短信验证后可移除旧设备，管理员可重置全部设备。 |
+| `notifications_notificationdelivery` | `channel`、`recipient_ref`、`template_code`、`business_type`、`business_id`、`status`、`attempts`、`next_retry_at`、`sent_at`、`last_error` | 唯一：`(channel, template_code, business_type, business_id)`；只用于必要事务通知，内容由模板和受控参数生成。 |
+| `audit_auditlog` | `actor_id`、`action`、`object_type`、`object_id`、`request_id`、`before_data`、`after_data`、`ip_hash`、`created_at` | 索引：`(object_type, object_id, created_at)`、`(actor_id, created_at)`；用于退款、批次撤销、授权纠错、导出和设备重置等高风险动作。敏感字段需脱敏。 |
+| `operations_durabletask` | `task_type`、`dedupe_key`、`payload_ref`、`status`、`attempts`、`retry_at`、`processed_at`、`last_error`、`created_at`、`updated_at` | `dedupe_key` 唯一；状态为 `pending`、`processing`、`succeeded`、`failed`。作为支付授权补偿、通知、对账和失败重试的MySQL持久任务，不以Redis作为事实源。 |
+
+### 8.5 关键关系、完整性与访问规则
+
+1. `User → AccountIdentity` 为一对多；`(identity_type, normalized_value)` 在全局唯一，身份冲突必须转人工，不自动合并用户。
+2. `Course → Lesson` 为一对多；同一课程内课时序号唯一。第一版可直接以课程—课时组织，增加章节后由 `Chapter` 承接目录层级。
+3. `User/ PendingIdentity → CourseGrant ← Course` 是权益事实核心。一条授权只关联用户或待认领身份之一，且各来源独立存在；撤销只能作用于指定来源记录。
+4. `Order → PaymentAttempt → PaymentEvent` 记录交易事实；支付回调由`(channel, event_id)`去重，订单状态只能在验签、金额和商户校验全部通过后变化。
+5. `Order → Refund` 记录客服申请、管理员审核和渠道结果；退款成功后按来源精确撤权，若仍存在其他有效授权，课程访问继续有效。
+6. `GrantBatch → GrantBatchRow → GrantBatchGrant → CourseGrant` 支持预览、局部失败重试和按批次撤销；同一导入文件重复提交由批次幂等键拦截。
+7. `User → LessonProgress ← Lesson` 为一对一进度；每次进度写入先校验课程有效授权，试看课时按公开策略另行处理。
+8. 所有跨模块外键、业务幂等键和状态更新必须在MySQL事务中完成。外部支付、短信、邮件和视频供应商调用不得占用长事务；调用后的重试通过 `DurableTask` 驱动。
+
+### 8.6 索引、迁移与验收要求
+
+- 所有外键字段默认建立索引；查询量高的列表按实际筛选条件补充组合索引，禁止仅凭猜测建立大量冗余索引。
+- 支付回调、课程有效授权、待认领查找、订单列表、批次结果和线索待跟进列表是首批必须使用 `EXPLAIN` 复核的查询。
+- 增加非空字段时先采用“可空/默认值 → 回填 → 约束收紧”的前向迁移；大表变更在备份副本验证后执行。
+- 每个新表至少覆盖：唯一约束、非法状态转换、并发幂等、权限边界和外键保护测试；支付、授权、批量撤销额外覆盖故障补偿。
+- 发布前必须在空MySQL 8数据库和含阶段C数据的升级数据库各执行一次全量迁移；验证迁移可读、初始化可重复、备份可恢复。
+
+### 8.7 数据初始化
 
 初始化数据包括：
 

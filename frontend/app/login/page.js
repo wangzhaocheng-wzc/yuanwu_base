@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "../lib/api";
 import { isDisplayNameValid, normalizeDisplayName } from "../lib/display-name";
+import { getSafePostLoginPath } from "../lib/free-course-claim";
 import { saveSession } from "../lib/session";
 import { usePresentation } from "../presentation-provider";
 import SiteHeader from "../site-header";
@@ -19,9 +20,14 @@ function authErrorMessage(error, text) {
 }
 
 export default function LoginPage() {
+  return <Suspense fallback={<main><SiteHeader /><div className="auth-layout shell"><div className="state-card">Loading…</div></div></main>}><LoginPageContent /></Suspense>;
+}
+
+function LoginPageContent() {
   const { locale } = usePresentation();
   const text = copy[locale];
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({ email: "", password: "", displayName: "" });
   const [verification, setVerification] = useState({ challengeId: null, code: "", debugCode: "" });
@@ -34,7 +40,7 @@ export default function LoginPage() {
   async function login() {
     const tokens = await apiFetch("/auth/login/", { method: "POST", body: JSON.stringify({ email: form.email, password: form.password }) });
     saveSession(tokens);
-    router.push("/learning");
+    router.push(getSafePostLoginPath(searchParams.get("next")));
   }
 
   async function submit(event) {
