@@ -22,6 +22,7 @@ def normalize_identity_value(identity_type, value):
 class User(AbstractUser):
     """Platform identity; email is the initial real login identifier."""
     email = models.EmailField(unique=True)
+    display_name = models.CharField(max_length=30, blank=True)
     phone = models.CharField(max_length=32, unique=True, null=True, blank=True)
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]

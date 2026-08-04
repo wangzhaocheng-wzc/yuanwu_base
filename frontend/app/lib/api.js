@@ -21,6 +21,9 @@ export async function apiFetch(path, { token, ...options } = {}) {
   const headers = new Headers(options.headers || {});
   if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (typeof document !== "undefined" && !headers.has("Accept-Language")) {
+    headers.set("Accept-Language", document.documentElement.lang || "zh-CN");
+  }
 
   let result;
   try {
@@ -33,4 +36,3 @@ export async function apiFetch(path, { token, ...options } = {}) {
   if (!result.ok) throw new ApiError(firstError(payload), result.status, payload);
   return payload;
 }
-

@@ -8,6 +8,59 @@ from apps.accounts.models import AccountIdentity, IdentityVerificationChallenge,
 
 @override_settings(IDENTITY_VERIFICATION_ECHO_CODE=True)
 class EmailAuthenticationApiTests(APITestCase):
+    def test_registration_accepts_a_display_name_with_spaces_and_generates_internal_username(self):
+        registration = self.client.post(
+            reverse("auth-register"),
+            {
+                "email": "display-name@example.com",
+                "password": "secure-pass-2026",
+                "display_name": "AI 学习者 Team",
+            },
+            format="json",
+        )
+
+        self.assertEqual(registration.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email="display-name@example.com")
+        self.assertEqual(user.display_name, "AI 学习者 Team")
+        self.assertTrue(user.username.startswith("user-"))
+        self.assertNotEqual(user.username, user.display_name)
+
+    def test_registration_rejects_invalid_display_name_in_english(self):
+        registration = self.client.post(
+            reverse("auth-register"),
+            {
+                "email": "invalid-display-name@example.com",
+                "password": "secure-pass-2026",
+                "display_name": "Stage*C",
+            },
+            format="json",
+            HTTP_ACCEPT_LANGUAGE="en",
+        )
+
+        self.assertEqual(registration.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            registration.data["display_name"][0],
+            "Display name can include Chinese or English letters, numbers, spaces, _ and -.",
+        )
+
+    def test_registration_rejects_invalid_display_name_in_chinese(self):
+        registration = self.client.post(
+            reverse("auth-register"),
+            {
+                "email": "invalid-display-name-zh@example.com",
+                "password": "secure-pass-2026",
+                "display_name": "Stage*C",
+            },
+            format="json",
+            HTTP_ACCEPT_LANGUAGE="zh-CN",
+        )
+
+        self.assertEqual(registration.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            registration.data["display_name"][0],
+            "昵称仅可包含中英文、数字、空格、下划线和连字符，且不超过30个字符。",
+        )
+
     def test_registration_does_not_bind_unverified_phone(self):
         registration = self.client.post(
             reverse("auth-register"),

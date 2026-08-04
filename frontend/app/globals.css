@@ -51,12 +51,20 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .brand > span:last-child { display: grid; }
 .brand strong { font-size: 14px; letter-spacing: 0.02em; }
 .brand small { color: var(--muted); font-size: 10px; margin-top: 2px; }
+.header-actions { display: flex; align-items: center; gap: 12px; }
 .site-header nav { display: flex; gap: 24px; }
 .site-header nav a { color: var(--muted); text-decoration: none; font-size: 14px; transition: color 160ms ease; }
 .site-header nav a:hover { color: var(--text); }
 .preference-controls { display: flex; gap: 8px; }
 .icon-button { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; }
 .icon-button:hover { color: var(--text); border-color: var(--line-strong); }
+.mobile-menu-toggle { display: none; width: 38px; min-height: 36px; place-items: center; padding: 0; color: var(--text); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.mobile-menu-toggle:hover { border-color: var(--line-strong); background: var(--surface-strong); }
+.menu-icon { display: grid; gap: 4px; }
+.menu-icon i { display: block; width: 15px; height: 1.5px; border-radius: 99px; background: currentColor; transition: transform 160ms ease, opacity 160ms ease; }
+.mobile-menu-toggle[aria-expanded="true"] .menu-icon i:nth-child(1) { transform: translateY(5.5px) rotate(45deg); }
+.mobile-menu-toggle[aria-expanded="true"] .menu-icon i:nth-child(2) { opacity: 0; }
+.mobile-menu-toggle[aria-expanded="true"] .menu-icon i:nth-child(3) { transform: translateY(-5.5px) rotate(-45deg); }
 .eyebrow { margin: 0 0 14px; color: var(--accent); letter-spacing: 0.14em; font-size: 11px; font-weight: 800; }
 .hero { min-height: calc(100vh - 74px); display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(340px, 0.88fr); align-items: center; gap: 56px; padding-block: 90px; }
 .hero h1, .page-hero h1, .course-detail-grid h1, .auth-story h1 { margin: 0; font-size: clamp(48px, 6.6vw, 82px); line-height: 1.04; letter-spacing: -0.055em; }
@@ -156,7 +164,12 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .grant-meta { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12px; }
 
 @media (max-width: 960px) {
-  .site-header nav { display: none; }
+  .site-header { overflow: visible; }
+  .mobile-menu-toggle { display: grid; }
+  .site-header nav { position: absolute; top: calc(100% + 9px); left: 14px; right: 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 0; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; border: 1px solid transparent; border-radius: 16px; background: color-mix(in srgb, var(--surface-solid) 94%, transparent); box-shadow: var(--shadow); transform: translateY(-8px); transition: max-height 180ms ease, padding 180ms ease, opacity 160ms ease, transform 180ms ease, border-color 180ms ease; }
+  .site-header nav.is-open { max-height: 160px; padding: 8px; opacity: 1; pointer-events: auto; border-color: var(--line); transform: translateY(0); }
+  .site-header nav a { display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 9px 8px; border-radius: 10px; background: var(--bg-soft); }
+  .site-header nav a:hover { background: var(--surface-strong); }
   .hero { grid-template-columns: 1fr; }
   .hero-console { min-height: 420px; }
   .outcome-grid { grid-template-columns: repeat(2, 1fr); }
@@ -172,6 +185,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 @media (max-width: 680px) {
   .shell { width: min(100% - 28px, 1180px); }
   .site-header { gap: 10px; padding-inline: 14px; }
+  .header-actions { gap: 7px; }
   .brand small, .icon-button span:last-child { display: none; }
   .hero { padding-block: 58px; gap: 42px; }
   .hero h1, .page-hero h1, .course-detail-grid h1, .auth-story h1 { font-size: clamp(39px, 12vw, 58px); }

@@ -6,6 +6,9 @@ export const dictionaries = {
     navCourses: "课程",
     navLearning: "我的学习",
     navLogin: "学员登录",
+    navMenuOpen: "打开导航",
+    navMenuClose: "关闭导航",
+    navMenuLabel: "主导航",
     themeLight: "浅色",
     themeDark: "深色",
     language: "EN",
@@ -20,6 +23,9 @@ export const dictionaries = {
     navCourses: "Courses",
     navLearning: "My Learning",
     navLogin: "Sign in",
+    navMenuOpen: "Open navigation",
+    navMenuClose: "Close navigation",
+    navMenuLabel: "Primary navigation",
     themeLight: "Light",
     themeDark: "Dark",
     language: "中文",
@@ -32,4 +38,3 @@ export const dictionaries = {
 export function getDictionary(locale) {
   return dictionaries[locale] || dictionaries.zh;
 }
-
