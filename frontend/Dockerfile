@@ -1,10 +1,10 @@
-FROM harbor-ops.econage.com/snapshot/node:22-alpine AS build
+FROM registry.cn-hangzhou.aliyuncs.com/flowyun/node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm config set registry https://registry.npmmirror.com && npm ci --no-audit --fund=false
 COPY . .
 RUN npm run build
-FROM harbor-ops.econage.com/snapshot/node:22-alpine
+FROM registry.cn-hangzhou.aliyuncs.com/flowyun/node:24-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app ./
